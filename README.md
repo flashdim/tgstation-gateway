@@ -547,6 +547,48 @@ login, both landing and player routes, WebSocket upgrades, forged identity
 headers, service failure and direct-origin restrictions in the actual
 deployment before use.
 
+#### Ownership decision integration (not yet deployed)
+
+The authentication service contains an in-process ownership authority for the
+fixed slot mapping. It authenticates the existing browser session directly;
+slot names and incoming identity headers are not identities. An integrator must
+construct one `Ownership` from the same validated slot-to-path configuration
+used by the landing and player routes, and pass it to `Server`. The example
+deployment does not yet configure or route this authority. Its endpoints return
+`503` when no authority is installed; this is not a viewer security boundary.
+
+The authority starts with all slots quarantined and a new random epoch. A
+trusted streaming integration must fence **all** old grants and transports
+before calling `fenced_restart` with that epoch. On release it must fence the
+specific generation listed by `pending_fences` before calling
+`fenced_release`. Trusted presence and revocation code can inspect `lease` and
+quarantine an exact epoch and generation even when the owner can no longer
+authenticate. A streaming-boundary restart must first call `boundary_restart`
+to invalidate grants and quarantine every slot, then fence and confirm the new
+epoch. A failed or unconfirmed fence leaves the slot unavailable.
+Never invoke these methods from a browser or infer fencing from a Selkies
+token-table update. Run exactly one authority for a deployment: independent
+processes or replicas do not share ownership state. Restarting the authority or
+stream boundary requires fencing and a new epoch before claims resume.
+
+Once installed and safely routed through the trusted proxy, authenticated
+`GET /_gateway/ownership` returns per-slot `free`, `yours`, `occupied`, or
+`unknown` without other client IDs. An origin-checked JSON
+`POST /slots/{account}/join` with `{"intent":"play"}` claims or reconnects;
+`{"intent":"watch"}` never claims a free slot. An origin-checked JSON
+`POST /slots/{account}/release` with `{}` quarantines an owner's slot. The
+decision response contains only `role` and `stream_path`; server-side grants
+are bound to the browser session, slot and generation. Reads and other requests
+do not claim a slot. The role boundary must revalidate grants and session
+validity and fence streams on logout, rotation, revocation or loss of authority.
+
+Controller presence, 30-second connect/reconnect grace, lease expiry, actual
+stream fencing and viewer input denial are not implemented here. Until
+[#102](https://github.com/flashdim/tgstation-gateway/issues/102),
+[#103](https://github.com/flashdim/tgstation-gateway/issues/103), and the
+landing integration are completed and validated, do not enable this as
+authenticated gameplay or assume a viewer decision prevents control.
+
 #### Recovery and operator cleanup
 
 Use the same Docker context, deployment ID, account prefix and other settings
