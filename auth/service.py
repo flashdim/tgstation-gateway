@@ -447,6 +447,207 @@ class Ownership:
             return self.epoch, grant[1], grant[0]
 
 
+class ControllerPresence:
+    """Track only confirmed controller transports and fence before releasing."""
+
+    connect_grace = 30
+    heartbeat_timeout = 15
+    poll_interval = 5
+
+    def __init__(self, ownership, boundary, clock=time.monotonic):
+        self.ownership = ownership
+        self.boundary = boundary
+        self.clock = clock
+        self.lock = threading.RLock()
+        self.leases = {}
+
+    def _time(self, now):
+        return self.clock() if now is None else now
+
+    def _lease(self, slot, epoch, generation):
+        current_epoch, current_generation, _ = self.ownership.lease(slot)
+        if (epoch, generation) != (current_epoch, current_generation):
+            raise OwnershipConflict
+
+    def claim_started(self, slot, now=None):
+        with self.lock:
+            epoch, generation, _ = self.ownership.lease(slot)
+            current = self.leases.get(slot)
+            if current and (current["epoch"], current["generation"]) == (
+                epoch,
+                generation,
+            ):
+                return
+            self.leases[slot] = {
+                "epoch": epoch,
+                "generation": generation,
+                "connections": {},
+                "deadline": self._time(now) + self.connect_grace,
+            }
+
+    def controller_connected(
+        self, slot, epoch, generation, connection_id, role, confirmed, now=None
+    ):
+        if role != "controller" or confirmed is not True:
+            raise PermissionError
+        if not isinstance(connection_id, str) or not re.fullmatch(
+            r"[A-Za-z0-9_-]{1,128}", connection_id
+        ):
+            raise ValueError("invalid connection ID")
+        with self.lock:
+            self._lease(slot, epoch, generation)
+            tracked = self.leases.get(slot)
+            if tracked is None or (
+                tracked["epoch"],
+                tracked["generation"],
+            ) != (epoch, generation):
+                raise OwnershipConflict
+            now = self._time(now)
+            self._sweep_slot(slot, tracked, now)
+            if slot not in self.leases:
+                raise OwnershipConflict
+            tracked = self.leases[slot]
+            if tracked["deadline"] is not None and now >= tracked["deadline"]:
+                self._fence_and_release(slot, tracked)
+                raise OwnershipConflict
+            if connection_id in tracked["connections"]:
+                raise OwnershipConflict
+            tracked["connections"][connection_id] = now
+            tracked["deadline"] = None
+
+    def heartbeat(self, slot, epoch, generation, connection_id, now=None):
+        with self.lock:
+            self._lease(slot, epoch, generation)
+            tracked = self.leases.get(slot)
+            if tracked is None or (
+                tracked["epoch"],
+                tracked["generation"],
+            ) != (epoch, generation):
+                raise OwnershipConflict
+            now = self._time(now)
+            self._sweep_slot(slot, tracked, now)
+            if slot not in self.leases:
+                raise OwnershipConflict
+            tracked = self.leases[slot]
+            if connection_id not in tracked["connections"]:
+                raise KeyError(connection_id)
+            tracked["connections"][connection_id] = now
+
+    def disconnected(self, slot, epoch, generation, connection_id, role, now=None):
+        if role != "controller":
+            return False
+        with self.lock:
+            self._lease(slot, epoch, generation)
+            tracked = self.leases.get(slot)
+            if tracked is None or (
+                tracked["epoch"],
+                tracked["generation"],
+            ) != (epoch, generation):
+                return False
+            removed = tracked["connections"].pop(connection_id, None)
+            if removed is not None and not tracked["connections"]:
+                tracked["deadline"] = self._time(now) + self.connect_grace
+            return removed is not None
+
+    def _fence_and_release(self, slot, tracked):
+        generation = tracked["generation"]
+        try:
+            pending = self.ownership.pending_fences().get(slot, ...)
+        except Exception:
+            return False
+        if pending is ...:
+            try:
+                self.ownership.quarantine(slot, tracked["epoch"], generation)
+            except OwnershipConflict:
+                self.leases.pop(slot, None)
+                return False
+        elif pending != generation:
+            return False
+        try:
+            if self.boundary.fence_generation(slot, generation) is not True:
+                return False
+            self.ownership.fenced_release(slot, generation)
+        except Exception:
+            return False
+        self.leases.pop(slot, None)
+        return True
+
+    def _sweep_slot(self, slot, tracked, now):
+        stale = [
+            last_seen + self.heartbeat_timeout
+            for last_seen in tracked["connections"].values()
+            if now - last_seen >= self.heartbeat_timeout
+        ]
+        if stale:
+            tracked["connections"] = {
+                connection_id: last_seen
+                for connection_id, last_seen in tracked["connections"].items()
+                if now - last_seen < self.heartbeat_timeout
+            }
+            if not tracked["connections"]:
+                tracked["deadline"] = max(stale) + self.connect_grace
+        if tracked["deadline"] is not None and now >= tracked["deadline"]:
+            self._fence_and_release(slot, tracked)
+
+    def sweep(self, now=None):
+        now = self._time(now)
+        with self.lock:
+            try:
+                pending = self.ownership.pending_fences()
+            except Exception:
+                return
+            for slot, tracked in list(self.leases.items()):
+                if pending.get(slot, ...) == tracked["generation"]:
+                    self._fence_and_release(slot, tracked)
+            for slot in self.ownership.slots:
+                try:
+                    epoch, generation, _ = self.ownership.lease(slot)
+                except OwnershipUnavailable:
+                    continue
+                tracked = self.leases.get(slot)
+                if tracked is None or (
+                    tracked["epoch"],
+                    tracked["generation"],
+                ) != (epoch, generation):
+                    tracked = {
+                        "epoch": epoch,
+                        "generation": generation,
+                        "connections": {},
+                        "deadline": now + self.connect_grace,
+                    }
+                    self.leases[slot] = tracked
+                self._sweep_slot(slot, tracked, now)
+
+    def release(self, slot, session, deadline=None):
+        with self.lock:
+            generation = self.ownership.release(slot, session, deadline)
+            epoch = self.ownership.epoch
+            tracked = self.leases.setdefault(
+                slot,
+                {
+                    "epoch": epoch,
+                    "generation": generation,
+                    "connections": {},
+                    "deadline": None,
+                },
+            )
+            if tracked["generation"] != generation:
+                raise OwnershipConflict
+            return self._fence_and_release(slot, tracked)
+
+    def recover(self):
+        with self.lock:
+            epoch = self.ownership.epoch
+            try:
+                if self.boundary.fence_all(epoch) is not True:
+                    return False
+                self.ownership.fenced_restart(epoch)
+            except Exception:
+                return False
+            self.leases.clear()
+            return True
+
+
 class Limiter:
     """A bounded global login limit; deliberately does not trust client IP headers."""
 
@@ -471,10 +672,18 @@ class Server(ThreadingHTTPServer):
     request_deadline = 10
 
     def __init__(
-        self, address, store, public_origin, proxies, limiter=None, ownership=None
+        self,
+        address,
+        store,
+        public_origin,
+        proxies,
+        limiter=None,
+        ownership=None,
+        presence=None,
     ):
         self.store = store
         self.ownership = ownership
+        self.presence = presence
         self.public_origin = origin(public_origin)
         self.proxies = [ipaddress.ip_address(x) for x in proxies]
         if not self.proxies:
@@ -559,9 +768,19 @@ class Handler(BaseHTTPRequestHandler):
             if operation == "view":
                 result = authority.view(self.session())
             elif operation == "join":
+                if self.server.presence is not None:
+                    self.server.presence.sweep()
                 result = authority.join(slot, self.session(), intent, self.deadline)
-            else:
+                if self.server.presence is not None and result["role"] == "controller":
+                    self.server.presence.claim_started(slot)
+            elif self.server.presence is None:
                 authority.release(slot, self.session(), self.deadline)
+                raise OwnershipUnavailable
+            else:
+                if not self.server.presence.release(
+                    slot, self.session(), self.deadline
+                ):
+                    raise OwnershipUnavailable
                 result = {}
         except Unauthenticated:
             return self.respond(401)
