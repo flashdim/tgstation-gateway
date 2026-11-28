@@ -307,7 +307,10 @@ class Ownership:
                     raise OwnershipConflict
                 for name in self.slots:
                     other = self._slot(name)
-                    if other["state"] == "quarantined":
+                    if other["state"] == "quarantined" and other["owner"] in (
+                        None,
+                        client,
+                    ):
                         raise OwnershipUnavailable
                     if other["owner"] == client:
                         raise OwnershipConflict
