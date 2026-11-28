@@ -75,6 +75,11 @@ manager retries; unit fixtures also exercise interrupted startup recovery.
 The test verifies the running manager uses the image built for that job. This
 does not exercise Cloudflare or live gameplay.
 
+`ci.yml` also exercises the optional client-key ForwardAuth overlay using the
+locally built auth image, pinned Traefik and mock landing/player backends. It
+checks HTTP and WebSocket authentication, header sanitization and auth-service
+failure; it does not establish slot ownership, stream revocation or gameplay.
+
 The launcher unit test uses a mock Wine executable to verify pager startup and
 configuration. Login and saving credentials are operator actions in the pager;
 CI does not enter credentials or authenticate real accounts.

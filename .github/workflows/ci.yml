@@ -32,7 +32,7 @@ jobs:
             [ -n "$BASE_SHA" ] &&
             git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null &&
             git diff --quiet --no-renames "$BASE_SHA" HEAD -- \
-              Dockerfile .dockerignore container/ landing/ examples/ tests/ \
+              Dockerfile .dockerignore container/ landing/ auth/ examples/ tests/ \
               .pre-commit-config.yaml .github/workflows/ci.yml .github/workflows/publish.yml; then
             echo "run-ci=false" >> "$GITHUB_OUTPUT"
           else
@@ -251,6 +251,7 @@ jobs:
           docker pull "$GATEWAY_TEST_TRAEFIK_IMAGE"
           docker pull "$GATEWAY_TEST_REGISTRY_IMAGE"
           python3 -m unittest discover -s tests -p test_slot_router.py -v
+          python3 -m unittest discover -s tests -p test_auth_proxy.py -v
 
   image:
     needs: [formatting, changes]

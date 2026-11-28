@@ -105,6 +105,58 @@ class ComposeTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(key, result.stderr)
 
+    def test_auth_overlay_requires_proxy_and_protects_landing(self):
+        overlay = ROOT / "examples/compose.traefik.auth.yaml"
+        command = [
+            "docker",
+            "compose",
+            "-f",
+            str(COMPOSE),
+            "-f",
+            str(overlay),
+            "config",
+            "--format",
+            "json",
+        ]
+        missing = dict(self.env)
+        missing.pop("GATEWAY_AUTH_PROXY_IP", None)
+        result = subprocess.run(command, env=missing, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("GATEWAY_AUTH_PROXY_IP", result.stderr)
+        env = {**missing, "GATEWAY_AUTH_PROXY_IP": "172.20.0.2"}
+        config = json.loads(subprocess.check_output(command, env=env, text=True))
+        landing, manager, auth = (
+            config["services"][name] for name in ("landing", "manager", "auth")
+        )
+        self.assertEqual(manager["environment"]["GATEWAY_CLIENT_AUTH"], "true")
+        self.assertEqual(manager["image"], "tgstation-gateway-auth-manager:local")
+        self.assertEqual(manager["pull_policy"], "build")
+        self.assertTrue(
+            manager["build"]["dockerfile"].endswith("examples/manager.Dockerfile")
+        )
+        self.assertEqual(
+            landing["labels"]["traefik.http.routers.gatewaytest-landing.middlewares"],
+            "gatewaytest-auth-sanitize@docker,gatewaytest-auth@docker,gatewaytest-landing-sanitize",
+        )
+        labels = auth["labels"]
+        self.assertEqual(
+            labels[
+                "traefik.http.middlewares.gatewaytest-auth.forwardauth.authresponseheaders"
+            ],
+            "X-Gateway-Client-ID,X-Gateway-Session-ID",
+        )
+        self.assertEqual(
+            labels[
+                "traefik.http.middlewares.gatewaytest-auth.forwardauth.trustforwardheader"
+            ],
+            "false",
+        )
+        self.assertNotIn(
+            "/_gateway/verify",
+            labels["traefik.http.routers.gatewaytest-auth-public.rule"],
+        )
+        self.assertNotIn("ports", auth)
+
     def test_manager_compose_selkies_defaults_and_overrides(self):
         self.env.update(SELKIES_UI_TITLE="Custom title", SELKIES_MANUAL_WIDTH="1280")
         configs = []
@@ -227,6 +279,26 @@ class ComposeTest(unittest.TestCase):
             self.assertEqual(run()[1], settings)
             env["SELKIES_CUSTOM"] = "changed"
             self.assertNotEqual(run()[1], settings)
+            env["SELKIES_CUSTOM"] = "value with spaces\nSELKIES_FAKE=injected"
+            env["GATEWAY_CLIENT_AUTH"] = "true"
+            args, auth_settings = run()
+            self.assertNotEqual(auth_settings, settings)
+            self.assertIn(
+                "traefik.http.routers.gatewaytest-player01.middlewares="
+                "gatewaytest-auth-sanitize@docker,gatewaytest-auth@docker,"
+                "gatewaytest-player01-sanitize",
+                args,
+            )
+            for header in (
+                "Cookie",
+                "X-Gateway-Client-ID",
+                "X-Gateway-Session-ID",
+                "X-Gateway-Role",
+            ):
+                self.assertIn(
+                    f"traefik.http.middlewares.gatewaytest-player01-sanitize.headers.customrequestheaders.{header}=",
+                    args,
+                )
 
     def test_gpu_override_mounts_metadata_only_in_manager(self):
         result = subprocess.run(
