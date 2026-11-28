@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -142,6 +143,71 @@ class OwnershipTest(unittest.TestCase):
             self.authority.fenced_release("LGplayer01", generation)
         with self.assertRaises(PermissionError):
             self.authority.grant("LGplayer01", self.session)
+
+    def test_quarantined_owner_does_not_block_unrelated_client(self):
+        self.ready()
+        self.authority.join("LGplayer01", self.session, "play")
+        self.authority.release("LGplayer01", self.session)
+
+        self.assertEqual(
+            self.authority.join("LGplayer02", self.other_session, "play")["role"],
+            "controller",
+        )
+
+    def test_join_prunes_grants_for_logged_out_sessions(self):
+        self.ready()
+        self.authority.join("LGplayer01", self.session, "play")
+        self.authority.join("LGplayer01", self.other_session, "watch")
+        viewer_id = self.store.authenticate(self.other_session)[1]
+        self.store.logout(self.other_session)
+
+        self.authority.join("LGplayer01", self.second_session, "play")
+
+        self.assertNotIn(("LGplayer01", viewer_id), self.authority.grants)
+
+    def test_join_and_release_respect_deadlines(self):
+        self.ready()
+        self.authority.join("LGplayer01", self.session, "play")
+        authenticate = self.store.authenticate
+
+        def delayed_authentication(session):
+            time.sleep(0.02)
+            return authenticate(session)
+
+        with mock.patch.object(
+            self.store, "authenticate", side_effect=delayed_authentication
+        ):
+            with self.assertRaises(TimeoutError):
+                self.authority.join(
+                    "LGplayer02", self.other_session, "play", time.monotonic() + 0.01
+                )
+            with self.assertRaises(TimeoutError):
+                self.authority.release(
+                    "LGplayer01", self.session, time.monotonic() + 0.01
+                )
+
+        self.assertEqual(self.authority.records["LGplayer02"]["state"], "free")
+        self.assertEqual(self.authority.records["LGplayer01"]["state"], "owned")
+
+    def test_join_and_release_bound_lock_wait_by_deadline(self):
+        self.ready()
+        self.authority.join("LGplayer01", self.session, "play")
+
+        self.authority.lock.acquire()
+        try:
+            with self.assertRaises(TimeoutError):
+                self.authority.join(
+                    "LGplayer02", self.other_session, "play", time.monotonic() + 0.01
+                )
+            with self.assertRaises(TimeoutError):
+                self.authority.release(
+                    "LGplayer01", self.session, time.monotonic() + 0.01
+                )
+        finally:
+            self.authority.lock.release()
+
+        self.assertEqual(self.authority.records["LGplayer02"]["state"], "free")
+        self.assertEqual(self.authority.records["LGplayer01"]["state"], "owned")
 
     def test_restart_unknown_until_all_prior_streams_fenced(self):
         self.ready()

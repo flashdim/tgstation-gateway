@@ -160,6 +160,19 @@ class Store:
                     "DELETE FROM sessions WHERE token_hash=?", (verifier(session),)
                 )
 
+    def live_sessions(self, now=None):
+        now = int(time.time()) if now is None else now
+        with self.transaction() as db:
+            return {
+                row[0]
+                for row in db.execute(
+                    """SELECT sessions.id FROM sessions
+                       JOIN clients ON clients.id=sessions.client_id
+                       WHERE sessions.expires>? AND clients.revoked=0""",
+                    (now,),
+                )
+            }
+
 
 class OwnershipUnavailable(Exception):
     pass
@@ -216,6 +229,25 @@ class Ownership:
         ):
             raise OwnershipUnavailable
         return identity
+
+    @contextmanager
+    def _locked(self, deadline):
+        if deadline is None:
+            acquired = self.lock.acquire()
+        else:
+            remaining = deadline - time.monotonic()
+            acquired = remaining > 0 and self.lock.acquire(timeout=remaining)
+        if not acquired:
+            raise TimeoutError
+        try:
+            yield
+        finally:
+            self.lock.release()
+
+    @staticmethod
+    def _check_deadline(deadline):
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError
 
     def _slot(self, slot):
         if not isinstance(slot, str) or slot not in self.slots:
@@ -294,11 +326,22 @@ class Ownership:
                 )
             return result
 
-    def join(self, slot, session, intent):
+    def join(self, slot, session, intent, deadline=None):
         if intent not in ("play", "watch"):
             raise ValueError("invalid intent")
-        with self.lock:
+        with self._locked(deadline):
             client, session_id = self._identity(session)
+            self._check_deadline(deadline)
+            try:
+                live_sessions = self.store.live_sessions()
+            except (sqlite3.Error, OSError) as exc:
+                raise OwnershipUnavailable from exc
+            self._check_deadline(deadline)
+            self.grants = {
+                key: value
+                for key, value in self.grants.items()
+                if isinstance(key, tuple) and len(key) == 2 and key[1] in live_sessions
+            }
             record = self._slot(slot)
             if record["state"] == "quarantined":
                 raise OwnershipUnavailable
@@ -314,19 +357,27 @@ class Ownership:
                         raise OwnershipUnavailable
                     if other["owner"] == client:
                         raise OwnershipConflict
-                record.update(state="owned", owner=client, generation=token(16))
-            role = "controller" if record["owner"] == client else "viewer"
-            self.grants[(slot, session_id)] = (role, record["generation"])
+                generation = token(16)
+                role = "controller"
+            else:
+                generation = record["generation"]
+                role = "controller" if record["owner"] == client else "viewer"
+            self._check_deadline(deadline)
+            if record["state"] == "free":
+                record.update(state="owned", owner=client, generation=generation)
+            self.grants[(slot, session_id)] = (role, generation)
             return {"role": role, "stream_path": self.slots[slot]}
 
-    def release(self, slot, session):
-        with self.lock:
+    def release(self, slot, session, deadline=None):
+        with self._locked(deadline):
             client, _ = self._identity(session)
+            self._check_deadline(deadline)
             record = self._slot(slot)
             if record["state"] == "quarantined":
                 raise OwnershipUnavailable
             if record["state"] != "owned" or record["owner"] != client:
                 raise PermissionError
+            self._check_deadline(deadline)
             self._quarantine(slot, record)
             return record["generation"]
 
@@ -508,9 +559,9 @@ class Handler(BaseHTTPRequestHandler):
             if operation == "view":
                 result = authority.view(self.session())
             elif operation == "join":
-                result = authority.join(slot, self.session(), intent)
+                result = authority.join(slot, self.session(), intent, self.deadline)
             else:
-                authority.release(slot, self.session())
+                authority.release(slot, self.session(), self.deadline)
                 result = {}
         except Unauthenticated:
             return self.respond(401)
@@ -520,6 +571,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(404)
         except OwnershipConflict:
             return self.respond(409)
+        except TimeoutError:
+            self.close_connection = True
+            return
         except (OwnershipUnavailable, sqlite3.Error, OSError):
             return self.respond(503)
         except ValueError:
