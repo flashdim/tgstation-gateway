@@ -3,7 +3,7 @@
 For pull requests, `ci.yml` compares the checked-out merge result with the
 current base commit. For pushes to main it compares the previous and new
 commits, covering the whole push rather than just its final commit. Changes
-under `container/`, `landing/`, `examples/` or `tests/`, the root Dockerfile
+under `container/`, `landing/`, `auth/`, `examples/` or `tests/`, the root Dockerfile
 or `.dockerignore`, the pre-commit configuration, or either workflow run the
 full CI pipeline. These conservative paths also cover validation and build
 configuration changes. Update them when image inputs or validation move.
@@ -22,16 +22,18 @@ CI publishes `dev` for main and `dev-pr<number>` for pull requests from this
 repository immediately after the build, before Compose validation, smoke tests,
 and runtime checks. These tags may therefore point to images that fail
 validation.
-The player image (`image` job), landing image (`landing-image` job) and manager
-image (`manager-image` job) are built, published and tested in separate jobs
+The player image (`image` job), landing image (`landing-image` job), auth image
+(`auth-image` job) and manager image (`manager-image` job) are built, published
+and tested in separate jobs
 that run in parallel after formatting; a failure in one does not cancel the
 others. Compose validation runs in the player job. The same development tags
-are published for `ghcr.io/<owner>/<repository>-landing` and
+are published for `ghcr.io/<owner>/<repository>-landing`, `ghcr.io/<owner>/<repository>-auth` and
 `ghcr.io/<owner>/<repository>-manager`. CI publishes the development manager
 image before its integration test, so a development tag can point to an image
-that fails validation.
+that fails validation. The auth image is smoke-tested by issuing a temporary
+client key before publishing its development tag.
 `publish.yml` runs unit tests first, then builds, tests and publishes the
-player, landing and manager images in parallel jobs. Each image is published
+player, landing, auth and manager images in parallel jobs. Each image is published
 only after its own checks pass, but jobs do not wait for each other: if one
 fails, other images may already be published for that release. Re-run the
 failed job for transient failures; otherwise fix the cause in a new release.
@@ -74,6 +76,11 @@ An unowned later-slot container must leave existing players untouched across
 manager retries; unit fixtures also exercise interrupted startup recovery.
 The test verifies the running manager uses the image built for that job. This
 does not exercise Cloudflare or live gameplay.
+
+`ci.yml` also exercises the optional client-key ForwardAuth overlay using the
+locally built auth image, pinned Traefik and mock landing/player backends. It
+checks HTTP and WebSocket authentication, header sanitization and auth-service
+failure; it does not establish slot ownership, stream revocation or gameplay.
 
 The launcher unit test uses a mock Wine executable to verify pager startup and
 configuration. Login and saving credentials are operator actions in the pager;

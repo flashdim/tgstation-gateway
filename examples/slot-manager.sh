@@ -12,6 +12,7 @@ server="${BYOND_SERVER:?BYOND_SERVER is required}"
 wayland="${SELKIES_WAYLAND:-true}"
 gpu="${GATEWAY_MANAGER_GPU:-false}"
 render_gid="${DRI_RENDER_GID:-}"
+auth="${GATEWAY_CLIENT_AUTH:-false}"
 
 if ! printf '%s' "$deployment" | grep -Eq '^[a-z0-9][a-z0-9_-]{0,47}$'; then
     echo "GATEWAY_DEPLOYMENT_ID must be 1-48 lowercase letters, digits, _ or -" >&2
@@ -53,6 +54,13 @@ case "$image_policy" in
     pull | local) ;;
     *)
         echo "GATEWAY_IMAGE_POLICY must be pull or local" >&2
+        exit 1
+        ;;
+esac
+case "$auth" in
+    true | false) ;;
+    *)
+        echo "GATEWAY_CLIENT_AUTH must be true or false" >&2
         exit 1
         ;;
 esac
@@ -105,7 +113,7 @@ selkies_names="$(selkies_env | xargs -0 -r sh -c '
     done
 ' sh)"
 settings="$(
-    printf '%s\n' v6 "$image_id" "$server" "$network" "$wayland" "$profile_hash" "$host" "$entrypoint" "$gpu" "$render_gid" "$selkies_hash" |
+    printf '%s\n' v7 "$image_id" "$server" "$network" "$wayland" "$profile_hash" "$host" "$entrypoint" "$gpu" "$render_gid" "$selkies_hash" "$auth" |
         sha256sum | cut -d ' ' -f 1
 )"
 
@@ -264,6 +272,10 @@ reconcile() {
             for variable in $selkies_names; do
                 set -- "$@" -e "$variable"
             done
+            middlewares="$name-sanitize"
+            if [ "$auth" = true ]; then
+                middlewares="$deployment-auth-sanitize@docker,$deployment-auth@docker,$middlewares"
+            fi
             docker run -d --name "$name" --platform linux/amd64 --init \
                 --restart unless-stopped --network "$network" \
                 --memory 4g --cpus 2 --pids-limit 2048 --shm-size 2g \
@@ -283,10 +295,13 @@ reconcile() {
                 --label "traefik.http.routers.$name.priority=100" \
                 --label "traefik.http.routers.$name.tls=true" \
                 --label "traefik.http.routers.$name.service=$name" \
-                --label "traefik.http.routers.$name.middlewares=$name-sanitize" \
+                --label "traefik.http.routers.$name.middlewares=$middlewares" \
                 --label "traefik.http.services.$name.loadbalancer.server.port=8080" \
                 --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.Cookie=" \
                 --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.Authorization=" \
+                --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.X-Gateway-Client-ID=" \
+                --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.X-Gateway-Session-ID=" \
+                --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.X-Gateway-Role=" \
                 --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.Cf-Access-Jwt-Assertion=" \
                 --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.Cf-Access-Authenticated-User-Email=" \
                 --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.Cf-Access-Client-Id=" \

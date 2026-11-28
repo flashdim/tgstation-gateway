@@ -271,7 +271,7 @@ slot paths directly to their corresponding players. No gateway ports are
 published. Players start asynchronously; check manager logs and player health
 before use.
 
-**The generated Traefik routes do not authenticate or authorize users.**
+**The default generated Traefik routes do not authenticate or authorize users.**
 Anyone who reaches them can control every slot and access its persistent
 data. Cloudflare proxying alone is not authentication. Protect every landing
 and player route with an external access boundary and prevent direct-origin
@@ -285,11 +285,12 @@ operators; Docker and host administrators can also reach the backends.
 Traefik-to-backend traffic is HTTP. For Cloudflare-to-origin protection, use
 Full (strict) with a valid Traefik certificate.
 
-For the planned optional authenticated deployment, see the
+For the optional client-key login, see the
 [slot ownership contract](ROADMAP.md#optional-authenticated-slot-ownership-contract)
 and [design issue #99](https://github.com/flashdim/tgstation-gateway/issues/99).
 The selected login design uses operator-issued client keys, with no SSO or
-external identity provider required. This login flow is not implemented yet.
+external identity provider required. The optional overlay below implements login
+only; it does not implement ownership or streaming authorization.
 The Selkies 2.2.1 base-image probe confirmed role credentials and live WebSocket
 revocation in isolation; the examples do not enable that boundary, and
 `#shared` does not enforce viewer permissions.
@@ -474,6 +475,75 @@ Cloudflare Access credential headers before forwarding, but does not validate
 them. Before sharing access, verify your external authorization, direct-origin
 restrictions, all slot routes, WebSocket reconnects and gameplay. Integration
 tests use mock backends; real Cloudflare, media and gameplay remain unverified.
+
+#### Optional client-key login
+
+The optional `examples/compose.traefik.auth.yaml` overlay adds a local
+ForwardAuth service. **This is not a complete authorization boundary**:
+every signed-in client can still access every slot and its persistent data.
+It does not enforce slot ownership, viewer roles or terminate existing streams
+on logout, expiry or key rotation. Do not expose this incomplete deployment as
+secure; [#48](https://github.com/flashdim/tgstation-gateway/issues/48) tracks
+the remaining enforcement. The standalone player and the default Compose
+deployment do not require this service.
+
+Use a dedicated Docker network accessible only to Traefik, landing, auth and
+the managed players, and assign Traefik a stable address on that network.
+Backend HTTP traffic and the Docker API are privileged: do not attach
+untrusted containers, publish backend ports, or let players reach Docker or
+container addresses. The landing page still polls player occupancy directly
+and privately. The BYOND server must be reachable separately; if it shares
+the backend network it must also be trusted. Host and Docker administrators
+can bypass this boundary. Traefik must terminate HTTPS with a valid certificate
+and must not trust forwarded headers from untrusted clients (do not enable
+`forwardedHeaders.insecure`); explicitly restrict any trusted upstream proxy.
+Do not log request cookies, authorization headers, login bodies or identity
+headers in Traefik or upstream proxies.
+
+The overlay builds the manager locally from this checkout and uses the
+published auth image by default. To use a development or versioned auth image,
+set `GATEWAY_AUTH_IMAGE` to its GHCR tag. To build the auth image locally from
+the checkout instead, set `GATEWAY_AUTH_IMAGE=tgstation-gateway-auth:local`.
+Set
+`GATEWAY_TRAEFIK_NETWORK` to the dedicated network,
+`GATEWAY_AUTH_PROXY_IP` to Traefik's exact address on it, and the other
+variables required by the managed deployment above. Stop the previous manager
+and remove or stop its owned player containers before enabling the overlay, so
+no old unauthenticated routes remain during the transition. Then run:
+
+```sh
+docker compose -f examples/compose.traefik.yaml -f examples/compose.traefik.auth.yaml build manager
+docker compose -f examples/compose.traefik.yaml -f examples/compose.traefik.auth.yaml pull auth
+docker compose -f examples/compose.traefik.yaml -f examples/compose.traefik.auth.yaml up -d
+docker compose -f examples/compose.traefik.yaml -f examples/compose.traefik.auth.yaml run --rm --no-deps auth issue
+```
+
+Send each issued key to its client through a private channel; it is displayed
+once and cannot be recovered. The client signs in at `/_gateway/login` on the
+configured HTTPS origin. Each browser receives a separate 24-hour session;
+the same key maps to the same client ID. Keep the persistent `auth_data` volume
+private and back it up securely. Do not put keys in URLs, shell history,
+images, logs or browser application storage. An operator can replace a lost
+key without changing the client ID, or revoke a client:
+
+```sh
+docker compose -f examples/compose.traefik.yaml -f examples/compose.traefik.auth.yaml run --rm --no-deps auth rotate CLIENT_ID
+docker compose -f examples/compose.traefik.yaml -f examples/compose.traefik.auth.yaml run --rm --no-deps auth revoke CLIENT_ID
+```
+
+Rotation and revocation invalidate all of that client's browser sessions for
+new requests. Sign out at `/_gateway/logout` to invalidate only the current
+browser session. Existing
+streams are not fenced or disconnected by these operations. Login attempts
+are globally rate-limited, so an attacker can temporarily prevent sign-in;
+the auth service also caps concurrent handlers at 32 and closes connections
+after an absolute 10-second request deadline, including headers and body.
+Connections above the limit are closed, so saturation can temporarily deny
+verification as well. Apply additional operator-managed protections if needed.
+With the auth service unavailable, protected requests fail closed. Verify the
+login, both landing and player routes, WebSocket upgrades, forged identity
+headers, service failure and direct-origin restrictions in the actual
+deployment before use.
 
 #### Recovery and operator cleanup
 

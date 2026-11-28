@@ -1,0 +1,73 @@
+services:
+  landing:
+    labels:
+      - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-landing.middlewares=${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize@docker,${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth@docker,${GATEWAY_DEPLOYMENT_ID:-tgportals}-landing-sanitize
+
+  manager:
+    image: tgstation-gateway-auth-manager:local
+    pull_policy: build
+    build:
+      context: ..
+      dockerfile: examples/manager.Dockerfile
+    environment:
+      GATEWAY_CLIENT_AUTH: "true"
+
+  auth:
+    build:
+      context: ..
+      dockerfile: auth/Dockerfile
+    image: ${GATEWAY_AUTH_IMAGE:-ghcr.io/flashdim/tgstation-gateway-auth:latest}
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      AUTH_ORIGIN: https://${GATEWAY_PLAY_HOST:?Set GATEWAY_PLAY_HOST to your Traefik hostname}
+    command:
+      [
+        "serve",
+        "--trusted-proxy",
+        "${GATEWAY_AUTH_PROXY_IP:?Set GATEWAY_AUTH_PROXY_IP to Traefik's address on the private network}",
+      ]
+    volumes:
+      - auth_data:/data
+    networks:
+      edge:
+        aliases:
+          - ${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=${GATEWAY_TRAEFIK_NETWORK:-public}
+      - io.tgstation-gateway.deployment=${GATEWAY_DEPLOYMENT_ID:-tgportals}
+      - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.rule=Host(`${GATEWAY_PLAY_HOST:?Set GATEWAY_PLAY_HOST to your Traefik hostname}`) && (Path(`/_gateway/login`) || Path(`/_gateway/logout`))
+      - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.entrypoints=${GATEWAY_TRAEFIK_ENTRYPOINT:-https}
+      - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.priority=200
+      - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.tls=true
+      - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.service=${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public
+      - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.middlewares=${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize
+      - traefik.http.services.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.loadbalancer.server.port=8000
+      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth.forwardauth.address=http://${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth:8000/_gateway/verify
+      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth.forwardauth.trustforwardheader=false
+      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth.forwardauth.authresponseheaders=X-Gateway-Client-ID,X-Gateway-Session-ID
+      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.X-Gateway-Client-ID=
+      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.X-Gateway-Session-ID=
+      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.X-Gateway-Role=
+      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.Authorization=
+      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.Forwarded=
+      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.X-Forwarded-For=
+      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.X-Forwarded-Host=
+      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.X-Forwarded-Port=
+      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.X-Forwarded-Uri=
+      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.X-Forwarded-Method=
+      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.X-Forwarded-Prefix=
+      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.X-Forwarded-Server=
+      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.X-Forwarded-Ssl=
+      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.X-Real-IP=
+      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.X-Original-URL=
+      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.X-Original-Method=
+      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.X-Original-Host=
+      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.CF-Connecting-IP=
+
+volumes:
+  auth_data:
