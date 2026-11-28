@@ -221,10 +221,13 @@ three options decides slot ownership or stream roles.
   Allow one controller lease per client across all devices (`409` on a join
   to a free slot if the client already holds another); viewing never claims or
   renews a lease. Reject unknown slots (`404`), missing/expired authentication
-  (`401`), and unavailable authority (`503`). On success return the role and
-  authorized stream path; keep grants server-side and bind them to the browser
-  session, slot, role and lease generation. No GET, asset, status request,
-  prefetch or socket upgrade can claim a slot.
+  (`401`), and unavailable authority (`503`). On success return
+  `200` with `{"role":"controller|viewer","stream_path":"<same-origin path>"}`
+  (`role` is one of the two values). Keep grants server-side and bind them to
+  the browser session, slot, role and lease generation. No GET, asset, status
+  request, prefetch or socket upgrade can claim a slot. An occupied-slot watch
+  action sends `{"intent":"watch"}` and returns `409` if the slot became free;
+  that request must never accidentally claim it.
 - Start with 30 seconds to connect after a claim or to reconnect after the
   last live controller disconnects. Count only controller transports reported
   by the trusted streaming boundary, with unique connection IDs, not browser
@@ -247,6 +250,51 @@ three options decides slot ownership or stream roles.
   BYOND or the desktop. Viewers and successive controllers may see the same
   screen, audio, account and residual data; use this only within a trusted
   group. No gateway key provisions or logs into a BYOND account.
+
+#### Streaming decision: Selkies secure mode, WebSockets only
+
+Use secure mode on the existing Selkies 2.2.1 pin; no upgrade is indicated
+for this mechanism. `#shared` is only a UI hint. The
+[2.2.1 secure-mode documentation](https://github.com/selkies-project/selkies/blob/d6b9351421bd503ffa89bdee78e2bce758b1ffe5/docs/secure-mode.md)
+describes server-side roles and live revocation. A disposable loopback probe
+of the exact `Dockerfile` base digest on amd64 (X11, WebSockets, slot subfolder,
+Basic auth and collaboration off) confirmed:
+
+- The installed package reports 2.2.1 and exposes `--master-token` and
+  `--tokens-file`. Distinct tokens on raw WebSockets without a `#shared`
+  fragment received `AUTH_SUCCESS` with their provisioned controller or viewer
+  roles. The viewer was denied token-table updates (`401`) and file listing
+  (`403`).
+- Removing the controller token via `POST /api/tokens` closed its established
+  socket (`4029`) while the separate viewer remained connected. The revoked
+  token's retry upgraded but closed (`4001`) without application messages.
+  Authorize before upgrade at the gateway; Selkies' HTTP `101` alone proves
+  neither role nor presence.
+- The shipped [`provision_tokens`](https://github.com/selkies-project/selkies/blob/d6b9351421bd503ffa89bdee78e2bce758b1ffe5/src/selkies/websockets_mode.py#L8052-L8077)
+  schedules live reconciliation asynchronously.
+  A successful token-table write is not a teardown acknowledgment. The
+  gateway must close and track its relayed sockets and confirm fencing before
+  returning the slot to `free`.
+
+Use one private master credential per slot and have a single broker serialize
+whole-table updates for each player. Scope random upstream tokens per
+browser-session grant, slot, role and generation. Keep them out of browser
+URLs, cookies and logs: a WebSocket-aware boundary should terminate the
+browser connection and supply the Selkies token subprotocol only on the
+private upstream connection, and inject the token in private API requests.
+Count controller presence only after the upstream role is confirmed. Leave
+collaboration off and deny public access to token management, transport
+switching and other administrative routes. Any private status poll in secure
+mode must authenticate separately, with its credential held server-side.
+
+The base-image probe does not verify browser media, actual input denial, the
+full BYOND image or gateway integration. [#103](https://github.com/flashdim/tgstation-gateway/issues/103)
+must validate upstream credential injection with the unmodified browser client
+or adapt the client, verify controller input and viewer denial for raw input
+and privileged APIs, and prove revocation, per-slot isolation and fencing
+with real streams. Do not enable the authenticated deployment until then
+and until [#105](https://github.com/flashdim/tgstation-gateway/issues/105)
+validates the full path. WebRTC and alternate transports are out of scope.
 
 #### Trust boundary and follow-up
 
