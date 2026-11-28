@@ -129,6 +129,7 @@ header > p:last-child { color: #b6c1d5; margin: 0; }
 .active .slot-status { color: #ffcd80; }
 .slot-status.open { color: #54ed91; }
 .slot-status.in-use { color: #ff5261; }
+.slot:hover .slot-status.in-use, .slot:focus-visible .slot-status.in-use { color: #ff7883; }
 .slot-status.unknown { color: #ffcd80; }
 .slot strong { font-size: .95rem; }
 .slot-action { color: #c2ccdc; font-size: .75rem; }
