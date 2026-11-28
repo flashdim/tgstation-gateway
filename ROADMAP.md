@@ -12,8 +12,10 @@ The current repository provides a single-player BYOND image, an optional
 landing-page prototype with validated slot configuration, a Compose generator
 for fixed account containers, an optional two-account nginx boundary example,
 and a fixed-slot manager with direct Traefik routes. The manager starts persistent
-players but does not assign or authorize users. Landing links do not establish
-authenticated ownership or report container health. Routing and lifecycle
+players but does not assign or authorize users. Landing now polls configured
+private Selkies endpoints for viewer occupancy, with unknown status on failed
+or stale observations; this is fixture-tested, not verified in a real deployment.
+Landing links do not establish authenticated ownership or report container health. Routing and lifecycle
 fixtures use mock backends; a complete authenticated gameplay session and the
 operator's actual deployment remain unverified.
 

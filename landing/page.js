@@ -2,6 +2,7 @@
   const list = document.getElementById("slots");
   const error = document.getElementById("config-error");
   const slots = window.GATEWAY_SLOTS;
+  const updates = new Map();
   let invalid = !Array.isArray(slots) || slots.length === 0;
 
   if (Array.isArray(slots)) {
@@ -36,13 +37,20 @@
       const details = document.createElement("span");
       details.className = "slot-details";
       const status = document.createElement("span");
-      status.className = "slot-status";
-      status.textContent = "ACCOUNT SLOT";
+      status.setAttribute("role", "status");
+      status.setAttribute("aria-live", "polite");
       const account = document.createElement("strong");
       account.textContent = slot.account;
       const action = document.createElement("span");
       action.className = "slot-action";
-      action.textContent = "Open player";
+      const update = inUse => {
+        const known = typeof inUse === "boolean";
+        status.className = `slot-status ${known ? (inUse ? "in-use" : "open") : "unknown"}`;
+        status.textContent = `SLOT [${known ? (inUse ? "IN USE" : "OPEN") : "UNKNOWN"}]`;
+        action.textContent = known ? (inUse ? "Watch" : "Play") : "Open player";
+      };
+      update(slot.in_use);
+      updates.set(slot.account, update);
       details.append(status, account, action);
 
       const arrow = document.createElement("span");
@@ -58,4 +66,30 @@
     error.hidden = false;
     error.textContent = "One or more slots are missing or invalid. Check the test configuration.";
   }
+
+  const refresh = async () => {
+    try {
+      const response = await fetch("slots.json", {
+        cache: "no-store",
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!response.ok) throw new Error("Slot status unavailable");
+      const snapshot = await response.json();
+      if (!Array.isArray(snapshot)) throw new Error("Invalid slot status");
+      const occupancy = new Map();
+      for (const slot of snapshot) {
+        if (!slot || typeof slot.account !== "string" ||
+            (slot.in_use !== null && typeof slot.in_use !== "boolean")) {
+          throw new Error("Invalid slot status");
+        }
+        occupancy.set(slot.account, slot.in_use);
+      }
+      for (const [account, update] of updates) update(occupancy.get(account));
+    } catch {
+      for (const update of updates.values()) update(null);
+    } finally {
+      setTimeout(refresh, 5000);
+    }
+  };
+  refresh();
 })();

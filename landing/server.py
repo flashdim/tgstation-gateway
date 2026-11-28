@@ -1,20 +1,144 @@
 """Serve the test landing page and generate slots.js from the environment."""
 
 from functools import partial
+from concurrent.futures import ThreadPoolExecutor
+import http.client
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
 import time
+from urllib.parse import urlsplit
 
-from sessions import ConfigError, HOST_PATTERN, SessionConfig, SlotRegistry
+from sessions import (
+    ConfigError,
+    HOST_PATTERN,
+    PATH_PATTERN,
+    SessionConfig,
+    SlotRegistry,
+)
 
 PAGE_ROOT = "/srv/landing"
 STATUS_INTERVAL = 5
 STATUS_MAX_AGE = 20
+MAX_SESSION_BYTES = 1024 * 1024
+
+
+def occupancy_config(env, config):
+    template = env.get("GATEWAY_SLOT_STATUS_ORIGIN", "").strip()
+    if not template:
+        return {}
+    prefix = env.get("GATEWAY_SLOT_STATUS_PATH", "").strip()
+    if prefix:
+        leftover = re.sub(r"\{(?:account|number)\}", "", prefix)
+        if (
+            not PATH_PATTERN.fullmatch(prefix)
+            or "//" in prefix
+            or {".", ".."} & set(prefix.split("/"))
+            or "{" in leftover
+            or "}" in leftover
+        ):
+            raise ConfigError("GATEWAY_SLOT_STATUS_PATH must be a valid path template")
+    endpoints = {}
+    for slot in config.slots:
+        origin = (
+            template.replace("{deployment}", config.deployment_id)
+            .replace("{account}", slot.account)
+            .replace("{number}", f"{slot.number:02d}")
+        )
+        try:
+            parsed = urlsplit(origin)
+            valid = (
+                parsed.scheme in {"http", "https"}
+                and re.fullmatch(
+                    r"[A-Za-z0-9][A-Za-z0-9_.-]{0,252}(?::[0-9]{1,5})?",
+                    parsed.netloc,
+                )
+                and parsed.path in {"", "/"}
+                and not parsed.query
+                and not parsed.fragment
+                and (parsed.port is None or 1 <= parsed.port <= 65535)
+            )
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ConfigError(
+                "GATEWAY_SLOT_STATUS_ORIGIN must expand to HTTP(S) origins"
+            )
+        path = (
+            prefix.replace("{account}", slot.account).replace(
+                "{number}", f"{slot.number:02d}"
+            )
+            if prefix
+            else slot.path
+        )
+        endpoints[slot.account] = (
+            origin.rstrip("/") + path.rstrip("/") + "/api/sessions"
+        )
+    return endpoints
+
+
+def fetch_occupancy(endpoint):
+    parsed = urlsplit(endpoint)
+    connection_type = (
+        http.client.HTTPSConnection
+        if parsed.scheme == "https"
+        else http.client.HTTPConnection
+    )
+    connection = connection_type(parsed.hostname, parsed.port, timeout=3)
+    try:
+        connection.request("GET", parsed.path)
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError("Selkies sessions request failed")
+        data = response.read(MAX_SESSION_BYTES + 1)
+        if len(data) > MAX_SESSION_BYTES:
+            raise ValueError("Selkies sessions response is too large")
+        payload = json.loads(data)
+        if (
+            not isinstance(payload, dict)
+            or not isinstance(payload.get("sessions"), list)
+            or not all(isinstance(item, dict) for item in payload["sessions"])
+        ):
+            raise ValueError("Invalid Selkies sessions response")
+        return bool(payload["sessions"])
+    finally:
+        connection.close()
+
+
+class OccupancyMonitor:
+    def __init__(self, registry, endpoints):
+        self.registry = registry
+        self.endpoints = endpoints
+        self.values = {}
+        self.lock = threading.Lock()
+
+    def observe(self, account):
+        try:
+            value = fetch_occupancy(self.endpoints[account])
+        except (OSError, http.client.HTTPException, ValueError):
+            value = None
+        with self.lock:
+            self.values[account] = (value, time.monotonic())
+
+    def snapshot(self):
+        slots = self.registry.snapshot()
+        with self.lock:
+            now = time.monotonic()
+            for slot in slots:
+                value, updated = self.values.get(slot["account"], (None, 0))
+                slot["in_use"] = value if now - updated <= STATUS_MAX_AGE else None
+        return slots
+
+    def run(self):
+        with ThreadPoolExecutor(max_workers=min(16, len(self.endpoints))) as pool:
+            while True:
+                list(pool.map(self.observe, self.endpoints))
+                time.sleep(STATUS_INTERVAL)
 
 
 def query_config(env):
@@ -109,6 +233,7 @@ def render_slots(slots):
 class LandingHandler(SimpleHTTPRequestHandler):
     slot_registry = None
     status_monitor = None
+    occupancy_monitor = None
 
     def send_head(self):
         path = self.path.split("?", 1)[0]
@@ -119,9 +244,24 @@ class LandingHandler(SimpleHTTPRequestHandler):
                 else {"online": None}
             ).encode()
             content_type = "application/json; charset=utf-8"
-        elif path == "/slots.js":
-            data = render_slots(self.slot_registry.snapshot())
-            content_type = "text/javascript; charset=utf-8"
+        elif path in {"/slots.js", "/slots.json"}:
+            slots = (
+                self.occupancy_monitor.snapshot()
+                if self.occupancy_monitor
+                else [
+                    {**slot, "in_use": None} for slot in self.slot_registry.snapshot()
+                ]
+            )
+            data = (
+                render_slots(slots)
+                if path == "/slots.js"
+                else json.dumps(slots).encode()
+            )
+            content_type = (
+                "text/javascript; charset=utf-8"
+                if path == "/slots.js"
+                else "application/json; charset=utf-8"
+            )
         else:
             return super().send_head()
         self.send_response(200)
@@ -136,10 +276,16 @@ def main():
     try:
         registry = SlotRegistry(SessionConfig.from_env(os.environ))
         config = query_config(os.environ)
+        endpoints = occupancy_config(os.environ, registry.config)
     except ConfigError as error:
         print(f"Invalid landing configuration: {error}", file=sys.stderr)
         return 2
     LandingHandler.slot_registry = registry
+    LandingHandler.occupancy_monitor = OccupancyMonitor(registry, endpoints)
+    if endpoints:
+        threading.Thread(
+            target=LandingHandler.occupancy_monitor.run, daemon=True
+        ).start()
     if config:
         LandingHandler.status_monitor = StatusMonitor(config)
         threading.Thread(target=LandingHandler.status_monitor.run, daemon=True).start()

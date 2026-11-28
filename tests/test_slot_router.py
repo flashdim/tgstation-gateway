@@ -47,6 +47,13 @@ class ComposeTest(unittest.TestCase):
         services = config["services"]
         self.assertEqual(set(services), {"landing", "manager"})
         self.assertEqual(services["landing"]["environment"]["GATEWAY_SLOT_COUNT"], "4")
+        self.assertEqual(
+            services["landing"]["environment"]["GATEWAY_SLOT_STATUS_ORIGIN"],
+            "http://{deployment}-player{number}:8080",
+        )
+        self.assertEqual(
+            services["landing"]["environment"]["GATEWAY_DEPLOYMENT_ID"], "gatewaytest"
+        )
         self.assertEqual(services["manager"]["environment"]["GATEWAY_SLOT_COUNT"], "4")
         self.assertEqual(
             services["manager"]["image"],

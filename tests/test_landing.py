@@ -28,7 +28,9 @@ class LandingPageTest(unittest.TestCase):
                 }
             )
         )
-        slots = server.render_slots(registry.snapshot())
+        slots = server.render_slots(
+            [{**slot, "in_use": None} for slot in registry.snapshot()]
+        )
         handler = partial(server.LandingHandler, directory=str(LANDING))
         with (
             mock.patch.object(server.LandingHandler, "slot_registry", registry),
@@ -249,6 +251,9 @@ class LandingPageTest(unittest.TestCase):
         )
         self.assertIn("profiles:\n      - landing\n", service)
         self.assertIn("GATEWAY_SLOT_PATH: ${GATEWAY_SLOT_PATH:-/}", service)
+        self.assertIn(
+            "GATEWAY_SLOT_STATUS_PATH: ${GATEWAY_SLOT_STATUS_PATH:-/}", service
+        )
         self.assertNotIn("volumes:", service)
         self.assertNotIn("slots.js", service)
         self.assertIn('"127.0.0.1:${GATEWAY_LANDING_PORT:-8000}:8000"', service)
@@ -714,6 +719,9 @@ const error = new Element("p");
 const context = {
   URL,
   window: {},
+  fetch: async () => ({ok: true, json: async () => context.window.GATEWAY_SLOTS}),
+  AbortSignal: {timeout: () => ({})},
+  setTimeout: () => {},
   document: {
     baseURI: "https://gateway.example/landing/",
     getElementById: id => id === "slots" ? list : error,
@@ -838,14 +846,14 @@ process.stdout.write(JSON.stringify({list, error}));
                 ]
                 self.assertEqual(self.render(slots)["list"]["--columns"], columns)
 
-    def test_links_do_not_claim_lifecycle_status_or_add_viewer_fragment(self):
+    def test_slot_links_report_viewer_status_and_add_no_viewer_fragment(self):
         result = self.render(
             [
-                {"account": "LGplayer01", "url": "/player/1?x=1", "state": None},
+                {"account": "LGplayer01", "url": "/player/1?x=1", "in_use": False},
                 {
                     "account": "LGplayer02",
                     "url": "https://player.example/2?x=1#old",
-                    "state": "ready",
+                    "in_use": True,
                 },
             ]
         )
@@ -856,14 +864,20 @@ process.stdout.write(JSON.stringify({list, error}));
             self.assertEqual(card["target"], "_blank")
             self.assertEqual(card["rel"], "noopener noreferrer")
             self.assertEqual(
-                card["children"][1]["children"][0]["textContent"], "ACCOUNT SLOT"
+                card["children"][1]["children"][0]["textContent"],
+                "SLOT [OPEN]" if card is first else "SLOT [IN USE]",
             )
             self.assertEqual(
-                card["children"][1]["children"][2]["textContent"], "Open player"
+                card["children"][1]["children"][0]["className"],
+                "slot-status open" if card is first else "slot-status in-use",
+            )
+            self.assertEqual(
+                card["children"][1]["children"][2]["textContent"],
+                "Play" if card is first else "Watch",
             )
         self.assertTrue(result["error"]["hidden"])
 
-    def test_lifecycle_states_do_not_change_fixed_links(self):
+    def test_lifecycle_alone_does_not_claim_viewer_occupancy(self):
         for state in (
             None,
             "starting",
@@ -879,11 +893,24 @@ process.stdout.write(JSON.stringify({list, error}));
                 card = result["list"]["children"][0]
                 self.assertEqual(
                     card["children"][1]["children"][0]["textContent"],
-                    "ACCOUNT SLOT",
+                    "SLOT [UNKNOWN]",
+                )
+                self.assertEqual(
+                    card["children"][1]["children"][0]["className"],
+                    "slot-status unknown",
+                )
+                self.assertEqual(
+                    card["children"][1]["children"][2]["textContent"], "Open player"
                 )
                 self.assertEqual(card["href"], "https://gateway.example/player/01/")
                 self.assertEqual(card["tag"], "a")
                 self.assertTrue(result["error"]["hidden"])
+
+    def test_slot_status_styles_are_bold_green_and_red(self):
+        css = (LANDING / "style.css").read_text()
+        self.assertRegex(css, r"\.slot-status \{[^}]*font-weight: 800;")
+        self.assertIn(".slot-status.open { color: #54ed91; }", css)
+        self.assertIn(".slot-status.in-use { color: #ff5261; }", css)
 
     def test_invalid_configuration_is_not_linked(self):
         result = self.render(

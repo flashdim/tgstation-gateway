@@ -107,19 +107,57 @@ page with the player; without `--profile landing` it is not started. Open [http:
 `GATEWAY_LANDING_PORT` to choose another host port.
 
 The landing server validates slot configuration at startup and generates
-`slots.js` from an in-memory lifecycle snapshot on each request; no
+`slots.js` and `slots.json` from slot configuration and live viewer observations; no
 configuration file is mounted. Compose passes these variables through:
 
-| Variable                 | Default                           | Meaning                                                                        |
-| ------------------------ | --------------------------------- | ------------------------------------------------------------------------------ |
-| `GATEWAY_PLAY_HOST`      | `localhost:${GATEWAY_PORT:-8080}` | DNS name, with optional port, that serves player sessions                      |
-| `GATEWAY_PLAY_SCHEME`    | see below                         | `http` or `https`; defaults to `http` for localhost, else `https`              |
-| `GATEWAY_SLOT_COUNT`     | `1`                               | Number of slots, 1–99                                                          |
-| `GATEWAY_ACCOUNT_PREFIX` | `LGplayer`                        | Slot accounts are the prefix plus a two-digit number (`LGplayer01`)            |
-| `GATEWAY_SLOT_PATH`      | `/`                               | URL path per slot; `{account}` and `{number}` are substituted                  |
-| `GATEWAY_DEPLOYMENT_ID`  | `local`                           | Stable deployment identity; use a unique value per deployment on a Docker host |
-| `GATEWAY_QUERY_HOST`     | empty                             | Game server DNS name or IPv4 address, as seen by the landing container         |
-| `GATEWAY_QUERY_PORT`     | empty                             | Game server BYOND port, 1–65535                                                |
+| Variable                     | Default                                                              | Meaning                                                                           |
+| ---------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `GATEWAY_PLAY_HOST`          | `localhost:${GATEWAY_PORT:-8080}`                                    | DNS name, with optional port, that serves player sessions                         |
+| `GATEWAY_PLAY_SCHEME`        | see below                                                            | `http` or `https`; defaults to `http` for localhost, else `https`                 |
+| `GATEWAY_SLOT_COUNT`         | `1`                                                                  | Number of slots, 1–99                                                             |
+| `GATEWAY_ACCOUNT_PREFIX`     | `LGplayer`                                                           | Slot accounts are the prefix plus a two-digit number (`LGplayer01`)               |
+| `GATEWAY_SLOT_PATH`          | `/`                                                                  | URL path per slot; `{account}` and `{number}` are substituted                     |
+| `GATEWAY_DEPLOYMENT_ID`      | `local`                                                              | Stable deployment identity; use a unique value per deployment on a Docker host    |
+| `GATEWAY_QUERY_HOST`         | empty                                                                | Game server DNS name or IPv4 address, as seen by the landing container            |
+| `GATEWAY_QUERY_PORT`         | empty                                                                | Game server BYOND port, 1–65535                                                   |
+| `GATEWAY_SLOT_STATUS_ORIGIN` | `http://player:8080` in single-player Compose; empty outside Compose | Private Selkies origin template; supports `{deployment}`, `{account}`, `{number}` |
+| `GATEWAY_SLOT_STATUS_PATH`   | `/` in single-player Compose; slot path otherwise                    | Private Selkies path prefix; supports `{account}` and `{number}`                  |
+
+Occupancy comes from each player's prefixed `/api/sessions` endpoint, not
+container health, BYOND player counts, or the unused session lifecycle registry.
+The landing server polls these endpoints and the browser refreshes all slots
+every five seconds. A nonempty session list shows **IN USE** (red, Watch);
+an empty list shows **OPEN** (green, Play). Missing configuration, failed queries,
+invalid responses, or observations older than 20 seconds show **UNKNOWN**,
+never OPEN. Large deployments or slow/unreachable players can delay updates.
+This reports connected streaming viewers, not authenticated ownership or game
+activity. Watch keeps the same authorized player link; it does not enforce a
+read-only spectator mode.
+
+Only the operator configures status origins; they must identify trusted player
+backends reachable from the landing container. No browser-supplied destination,
+identity header, credentials, or session ID is used. HTTPS origins require a
+trusted certificate; HTTP is intended for trusted container networks. Responses
+expose only slot configuration and boolean/null occupancy, never Selkies session
+details or private backend addresses. Do not publish additional backend ports or
+weaken external authorization to enable polling.
+
+The status path must match the player's Selkies subfolder, independently of
+the public slot URL and any proxy path rewriting. For example, when a proxy
+strips `/player/` and Selkies serves at `/`, use `GATEWAY_SLOT_PATH=/player/`
+and `GATEWAY_SLOT_STATUS_PATH=/`. Unset or empty status paths use each public
+slot path. Single-player Compose defaults the status path to `/`, matching its
+root-mounted private `player` backend; override it if the backend uses a
+subfolder. The fixed-slot generator uses each player's slot path instead.
+For multiple real players use the fixed-slot generator or managed Traefik
+deployment below, which configure every player's origin automatically. Merely
+increasing the single-player Compose slot count does not create extra players.
+Existing deployments need the updated landing image and Compose configuration;
+regenerate fixed-slot Compose files before applying them. To verify manually,
+connect a viewer to each slot, check IN USE on an already-open landing tab,
+disconnect and check OPEN, then stop a player and check UNKNOWN. These paths
+are covered with HTTP fixtures; real Selkies deployment behavior remains to be
+verified by the operator.
 
 Set both query variables to enable the game status panel. These identify the
 DreamDaemon game server, not the player-streaming host in `GATEWAY_PLAY_HOST`
@@ -191,6 +229,10 @@ Each account receives a separate service, Wine and
 data volumes, bridge network and loopback port: `GATEWAY_PORT` (default 8080) for slot 01,
 then consecutive ports. It rejects port overflow and a landing-port collision.
 The optional landing service is included when `GATEWAY_FIXED_LANDING=1`.
+It joins each slot's otherwise separate bridge network to observe occupancy at
+`http://player{number}:8080`. Players still do not share networks with one
+another, but the landing container is now a trusted observer capable of reaching
+every desktop backend; do not run untrusted code in it.
 To include the existing GPU override, set `GATEWAY_FIXED_GPU=1` and
 `DRI_RENDER_GID` to the host render-node group ID before generating.
 Keep `GATEWAY_DEPLOYMENT_ID` stable and unique per deployment; it determines the
@@ -473,7 +515,8 @@ by the fixture tests. For the latter, disconnect and reconnect an authenticated
 browser on a test deployment and check the same container and BYOND process
 remain; record the result separately from startup or gameplay checks.
 
-The landing page lists configured account links, not occupancy or health. With
+The landing page lists configured account links and observed viewer occupancy,
+not container health or authenticated ownership. With
 the external-proxy deployment, the operator must route each generated path to
 the matching loopback port and enforce authenticated ownership **before** routing,
 including WebSockets and any viewer access. An account name or path alone is
