@@ -223,7 +223,7 @@ class WorkflowTest(unittest.TestCase):
             publish_step,
         )
         for validation in (
-            "name: Validate Compose example",
+            "name: Validate managed Compose example",
             "name: Smoke-test player image",
             "name: Smoke-test Wayland session",
             "tests/check-wine-runtime.sh",

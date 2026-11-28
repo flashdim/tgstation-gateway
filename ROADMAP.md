@@ -8,11 +8,11 @@ multi-player deployment targets one Docker host, with a fixed number of
 always-running player containers permanently assigned to accounts. Keep the
 game server and tgstation-server separate; neither is managed by this project.
 
-The current repository provides a single-player BYOND image, an optional
-landing-page prototype with validated slot configuration, a Compose generator
-for fixed account containers, an optional two-account nginx boundary example,
-and a fixed-slot manager with direct Traefik routes. The manager starts persistent
-players but does not assign or authorize users. Landing now polls configured
+The current repository provides a per-slot BYOND player image, a landing-page
+prototype with validated slot configuration, and a fixed-slot manager with
+direct Traefik routes. The managed deployment is the supported deployment path
+for one or more slots, including a one-slot configuration. The manager starts
+persistent players but does not assign or authorize users. Landing polls configured
 private Selkies endpoints for viewer occupancy, with unknown status on failed
 or stale observations; this is fixture-tested, not verified in a real deployment.
 Landing links do not establish authenticated ownership or report container health. Routing and lifecycle
@@ -30,7 +30,9 @@ choices and performance targets remain open until supported by measurements.
 
 ## 1. Player image foundation — in progress
 
-Provide an independently usable, single-player Wine/BYOND image.
+Provide a reusable per-slot Wine/BYOND image for the managed multi-slot
+deployment. The image can run independently for development and image testing,
+but a standalone player deployment is not supported.
 
 - Build a version-selectable BYOND client from the community mirror with Wine,
   Winetricks dependencies and browser streaming; support an optional checksum.
@@ -171,7 +173,8 @@ External access controls remain required.
 
 This is the proposed contract for [#48](https://github.com/flashdim/tgstation-gateway/issues/48)
 and its design issue [#99](https://github.com/flashdim/tgstation-gateway/issues/99).
-It does not change standalone, local-only or example deployments.
+The deployment target is the managed fixed-slot stack; a player image instance
+is a per-slot building block, not a supported standalone deployment.
 
 #### Client identity
 

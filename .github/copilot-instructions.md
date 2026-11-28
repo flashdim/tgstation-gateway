@@ -1,8 +1,10 @@
 # Project guidance
 
 Read `ROADMAP.md` for the goal, milestone order and acceptance criteria.
-The current image is an experimental single-player foundation; do not describe
-planned features or smoke tests as proof of interactive gameplay.
+The player image is an experimental per-slot foundation; do not describe
+standalone image testing, planned features, or smoke tests as proof of
+interactive gameplay. The supported deployment uses the multi-slot manager,
+including when configured for one slot.
 
 ## Architecture
 

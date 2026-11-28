@@ -159,23 +159,31 @@ class ComposeTest(unittest.TestCase):
 
     def test_manager_compose_selkies_defaults_and_overrides(self):
         self.env.update(SELKIES_UI_TITLE="Custom title", SELKIES_MANUAL_WIDTH="1280")
-        configs = []
-        for compose in (COMPOSE, ROOT / "examples/compose.yaml"):
-            result = subprocess.run(
-                ["docker", "compose", "-f", str(compose), "config", "--format", "json"],
-                env=self.env,
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            services = json.loads(result.stdout)["services"]
-            configs.append(services["manager" if compose == COMPOSE else "player"])
-        manager_env, player_env = (service["environment"] for service in configs)
-        for key, value in player_env.items():
-            if key.startswith("SELKIES_"):
-                self.assertEqual(manager_env.get(key), value, key)
+        result = subprocess.run(
+            ["docker", "compose", "-f", str(COMPOSE), "config", "--format", "json"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        manager_env = services["manager"]["environment"]
         self.assertEqual(manager_env["SELKIES_UI_TITLE"], "Custom title")
         self.assertEqual(manager_env["SELKIES_MANUAL_WIDTH"], "1280")
+
+    def test_manager_compose_supports_one_slot(self):
+        self.env["GATEWAY_SLOT_COUNT"] = "1"
+        result = subprocess.run(
+            ["docker", "compose", "-f", str(COMPOSE), "config", "--format", "json"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        self.assertEqual(set(services), {"landing", "manager"})
+        self.assertEqual(services["landing"]["environment"]["GATEWAY_SLOT_COUNT"], "1")
+        self.assertEqual(services["manager"]["environment"]["GATEWAY_SLOT_COUNT"], "1")
 
     def test_manager_forwards_selkies_environment_and_hashes_values(self):
         self.check_manager_selkies_environment()

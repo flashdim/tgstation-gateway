@@ -70,18 +70,18 @@ The managed stack includes the landing page. It validates slot configuration
 at startup and generates `slots.js` and `slots.json` from configuration and
 live viewer observations; no configuration file is mounted.
 
-| Variable                     | Default                                                              | Meaning                                                                           |
-| ---------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `GATEWAY_PLAY_HOST`          | required                                                             | DNS name served by Traefik                                                        |
-| `GATEWAY_PLAY_SCHEME`        | `https`                                                              | Public scheme used in slot links                                                  |
-| `GATEWAY_SLOT_COUNT`         | `4`                                                                  | Number of slots, 1–99; use `1` for one managed slot                               |
-| `GATEWAY_ACCOUNT_PREFIX`     | `LGplayer`                                                           | Slot accounts are the prefix plus a two-digit number (`LGplayer01`)               |
-| `GATEWAY_SLOT_PATH`          | `/{account}/`                                                        | URL path per slot; `{account}` and `{number}` are substituted                     |
-| `GATEWAY_DEPLOYMENT_ID`      | `tgportals`                                                          | Stable deployment identity; use a unique value per deployment on a Docker host    |
-| `GATEWAY_QUERY_HOST`         | empty                                                                | Game server DNS name or IPv4 address, as seen by the landing container            |
-| `GATEWAY_QUERY_PORT`         | empty                                                                | Game server BYOND port, 1–65535                                                   |
-| `GATEWAY_SLOT_STATUS_ORIGIN` | `http://{deployment}-player{number}:8080`                            | Private Selkies origin template                                                  |
-| `GATEWAY_SLOT_STATUS_PATH`   | slot path                                                             | Private Selkies path prefix                                                      |
+| Variable                     | Default                                   | Meaning                                                                        |
+| ---------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------ |
+| `GATEWAY_PLAY_HOST`          | required                                  | DNS name served by Traefik                                                     |
+| `GATEWAY_PLAY_SCHEME`        | `https`                                   | Public scheme used in slot links                                               |
+| `GATEWAY_SLOT_COUNT`         | `4`                                       | Number of slots, 1–99; use `1` for one managed slot                            |
+| `GATEWAY_ACCOUNT_PREFIX`     | `LGplayer`                                | Slot accounts are the prefix plus a two-digit number (`LGplayer01`)            |
+| `GATEWAY_SLOT_PATH`          | `/{account}/`                             | URL path per slot; `{account}` and `{number}` are substituted                  |
+| `GATEWAY_DEPLOYMENT_ID`      | `tgportals`                               | Stable deployment identity; use a unique value per deployment on a Docker host |
+| `GATEWAY_QUERY_HOST`         | empty                                     | Game server DNS name or IPv4 address, as seen by the landing container         |
+| `GATEWAY_QUERY_PORT`         | empty                                     | Game server BYOND port, 1–65535                                                |
+| `GATEWAY_SLOT_STATUS_ORIGIN` | `http://{deployment}-player{number}:8080` | Private Selkies origin template                                                |
+| `GATEWAY_SLOT_STATUS_PATH`   | slot path                                 | Private Selkies path prefix                                                    |
 
 Occupancy comes from each player's prefixed `/api/sessions` endpoint, not
 container health, BYOND player counts, or the unused session lifecycle registry.

@@ -237,30 +237,6 @@ class LandingPageTest(unittest.TestCase):
                 )
         self.assertEqual(set(dimensions.values()), {(32, 32)})
 
-    def test_compose_runs_localhost_only_landing_image(self):
-        compose = (ROOT / "examples/compose.yaml").read_text()
-        service = compose[compose.index("  landing:\n") : compose.index("  player:\n")]
-        self.assertIn(
-            "image: ${GATEWAY_LANDING_IMAGE:-"
-            "ghcr.io/flashdim/tgstation-gateway-landing:latest}",
-            service,
-        )
-        self.assertIn(
-            "GATEWAY_PLAY_HOST: ${GATEWAY_PLAY_HOST:-localhost:${GATEWAY_PORT:-8080}}",
-            service,
-        )
-        self.assertIn("profiles:\n      - landing\n", service)
-        self.assertIn("GATEWAY_SLOT_PATH: ${GATEWAY_SLOT_PATH:-/}", service)
-        self.assertIn(
-            "GATEWAY_SLOT_STATUS_PATH: ${GATEWAY_SLOT_STATUS_PATH:-/}", service
-        )
-        self.assertNotIn("volumes:", service)
-        self.assertNotIn("slots.js", service)
-        self.assertIn('"127.0.0.1:${GATEWAY_LANDING_PORT:-8000}:8000"', service)
-        self.assertIn("read_only: true", service)
-        self.assertIn("      - ALL\n", service)
-        self.assertNotIn("python:3.12-alpine", service)
-
     def test_smoke_test_fetches_the_tiled_background_asset(self):
         smoke = (ROOT / "tests/smoke-landing.sh").read_text()
         self.assertIn('curl -fsS "$base/assets/layer1.webp"', smoke)

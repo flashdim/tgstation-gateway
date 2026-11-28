@@ -86,13 +86,6 @@ jobs:
       - name: Run unit tests
         run: python3 -m unittest discover -s tests -v
 
-      - name: Test fixed account isolation
-        env:
-          GATEWAY_DOCKER_TEST_IMAGE: alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
-        run: |
-          docker pull "$GATEWAY_DOCKER_TEST_IMAGE"
-          python3 -m unittest discover -s tests -p test_fixed_slots.py -v
-
   landing-screenshot:
     needs: unit-tests
     runs-on: ubuntu-24.04
@@ -377,17 +370,16 @@ jobs:
           docker tag tgstation-gateway-player:ci "$IMAGE"
           docker push "$IMAGE"
 
-      - name: Validate Compose example
+      - name: Validate managed Compose example
         run: |
-          docker compose -f examples/compose.yaml config --quiet
-          docker compose -f examples/compose.yaml config --format json |
-            python3 -c 'import json, sys; assert json.load(sys.stdin)["services"]["player"]["security_opt"] == ["seccomp=./seccomp.json"]'
-          docker compose -f examples/compose.yaml config --format json |
-            python3 -c 'import json, sys; assert "landing" not in json.load(sys.stdin)["services"]'
-          docker compose -f examples/compose.yaml --profile landing config --format json |
-            python3 -c 'import json, sys; ports = json.load(sys.stdin)["services"]["landing"]["ports"]; assert [p["host_ip"] for p in ports] == ["127.0.0.1"]'
+          GATEWAY_PLAY_HOST=play.example.org BYOND_SERVER=tgstation:1337 \
+            docker compose -f examples/compose.traefik.yaml config --quiet
+          GATEWAY_PLAY_HOST=play.example.org BYOND_SERVER=tgstation:1337 GATEWAY_SLOT_COUNT=1 \
+            docker compose -f examples/compose.traefik.yaml config --format json |
+            python3 -c 'import json, sys; services=json.load(sys.stdin)["services"]; assert set(services) == {"landing", "manager"} and services["manager"]["environment"]["GATEWAY_SLOT_COUNT"] == "1"'
           python3 -c 'import json; p=json.load(open("examples/seccomp.json")); assert p["defaultAction"] == "SCMP_ACT_ERRNO" and any(rule["names"] == ["socket"] and rule["action"] == "SCMP_ACT_ALLOW" and rule.get("includes", {}).get("arches") == ["SCMP_ARCH_X86"] for rule in p["syscalls"])'
-          DRI_RENDER_GID=123 docker compose -f examples/compose.yaml -f examples/compose.gpu.yaml config --quiet
+          GATEWAY_PLAY_HOST=play.example.org BYOND_SERVER=tgstation:1337 DRI_RENDER_GID=123 \
+            docker compose -f examples/compose.traefik.yaml -f examples/compose.traefik.gpu.yaml config --quiet
 
       - name: Smoke-test player image
         id: smoke-x11
