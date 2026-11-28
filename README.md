@@ -288,6 +288,8 @@ Full (strict) with a valid Traefik certificate.
 For the planned optional authenticated deployment, see the
 [slot ownership contract](ROADMAP.md#optional-authenticated-slot-ownership-contract)
 and [design issue #99](https://github.com/flashdim/tgstation-gateway/issues/99).
+The selected login design uses operator-issued client keys, with no SSO or
+external identity provider required. This login flow is not implemented yet.
 The Selkies 2.2.1 base-image probe confirmed role credentials and live WebSocket
 revocation in isolation; the examples do not enable that boundary, and
 `#shared` does not enforce viewer permissions.

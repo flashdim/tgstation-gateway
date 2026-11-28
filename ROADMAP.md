@@ -181,13 +181,12 @@ It does not change standalone, local-only or example deployments.
 | [Keycloak](https://www.keycloak.org/documentation) with [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/configuration/integration/) | OIDC sign-in and centralized recovery; best if operators already run SSO. A new deployment adds a realm, user management, OAuth client configuration and a proxy. Keycloak alone is not ForwardAuth. |
 | Purpose-built key/session service behind Traefik ForwardAuth                                                                                   | One operator-issued key, no username or IdP. Small operational footprint but the project must own secure issuance, rate limits, session management and revocation.                                   |
 
-**Recommendation, pending operator confirmation:** use the purpose-built
-service for this private deployment. Confirm that enrollment and lost-key
-recovery are operator-mediated, and that entering the same key on another
-device should sign in as the same client. If the desired experience is
-self-service recovery or existing account sign-in, choose a user-backed
-provider instead of adding those features to the key service. None of the
-three options decides slot ownership or stream roles.
+**Decision:** use the purpose-built key/session service with Traefik
+ForwardAuth for this optional private deployment. No SSO, external identity
+provider or username is required. Operators issue and replace keys; there is
+no self-service enrollment or recovery. The same key on another device signs
+in as the same client but creates a separate browser session. Authentication
+does not decide slot ownership or stream roles.
 
 - Provision an opaque client ID and issue a random 256-bit bearer key once
   through a private operator channel. Store only a one-way verifier and
