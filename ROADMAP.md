@@ -167,6 +167,166 @@ independently usable.
 routing and ownership enforcement, failure recovery and safe data handling.
 External access controls remain required.
 
+### Optional authenticated slot ownership contract
+
+This is the proposed contract for [#48](https://github.com/flashdim/tgstation-gateway/issues/48)
+and its design issue [#99](https://github.com/flashdim/tgstation-gateway/issues/99).
+It does not change standalone, local-only or example deployments.
+
+#### Client identity
+
+| Option                                                                                                                                         | Login experience and operator work                                                                                                                                                                   |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Authelia with Traefik ForwardAuth](https://www.authelia.com/integration/proxies/traefik/)                                                     | Local or LDAP user accounts, passwords and optional MFA. Less infrastructure than a new OIDC stack, but account provisioning and recovery replace rather than implement a one-key login.             |
+| [Keycloak](https://www.keycloak.org/documentation) with [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/configuration/integration/) | OIDC sign-in and centralized recovery; best if operators already run SSO. A new deployment adds a realm, user management, OAuth client configuration and a proxy. Keycloak alone is not ForwardAuth. |
+| Purpose-built key/session service behind Traefik ForwardAuth                                                                                   | One operator-issued key, no username or IdP. Small operational footprint but the project must own secure issuance, rate limits, session management and revocation.                                   |
+
+**Decision:** use the purpose-built key/session service with Traefik
+ForwardAuth for this optional private deployment. No SSO, external identity
+provider or username is required. Operators issue and replace keys; there is
+no self-service enrollment or recovery. The same key on another device signs
+in as the same client but creates a separate browser session. Authentication
+does not decide slot ownership or stream roles.
+
+- Provision an opaque client ID and issue a random 256-bit bearer key once
+  through a private operator channel. Store only a one-way verifier and
+  revocation metadata in the persistent auth database; rate-limit login.
+  Clients can save the key in a password manager; do not keep it in URLs or
+  browser application storage, or write keys or session IDs to logs.
+- Exchange the key via a TLS, same-origin login POST for a random, revocable
+  server-side session with a host-only `Secure`, `HttpOnly`, `SameSite=Lax`
+  cookie. Start with a 24-hour absolute expiry. Each browser gets its own
+  session; tabs sharing a cookie share a login. The stable identity is the
+  client ID, not the key, browser, IP or BYOND account.
+- Logout invalidates the current browser session and its streams and grants,
+  not other devices. An operator who verifies the requester out of band can
+  replace a lost key without changing the client ID; there is no way to
+  retrieve the old key. Rotation or client revocation invalidates all old
+  sessions and grants and releases any lease after control is fenced off.
+
+#### Ownership and presence
+
+- `GET /slots.json` is read-only. Report `ownership` as `free`, `yours`,
+  `occupied` or `unknown`, separately from nullable `in_use` streaming
+  occupancy. Mark the response `Cache-Control: no-store`; do not expose
+  another client's ID. Landing offers **Play**,
+  **Reconnect** or **Watch** from ownership, not viewer count. Unknown
+  disables authenticated joins; occupancy failure alone does not grant or
+  revoke access.
+- Only an authenticated, CSRF-protected `POST /slots/{slot}/join` can obtain a
+  role. `{slot}` is a configured slot ID, not a backend address. One atomic
+  transaction assigns a free slot or returns `controller` for its existing
+  owner or `viewer` for another authenticated client on an occupied slot.
+  Allow one controller lease per client across all devices (`409` on a join
+  to a free slot if the client already holds another); viewing never claims or
+  renews a lease. Reject unknown slots (`404`), missing/expired authentication
+  (`401`), and unavailable authority (`503`). On success return
+  `200` with `{"role":"controller|viewer","stream_path":"<same-origin path>"}`
+  (`role` is one of the two values). Keep grants server-side and bind them to
+  the browser session, slot, role and lease generation. No GET, asset, status
+  request, prefetch or socket upgrade can claim a slot. An occupied-slot watch
+  action sends `{"intent":"watch"}` and returns `409` if the slot became free;
+  that request must never accidentally claim it.
+- Start with 30 seconds to connect after a claim or to reconnect after the
+  last live controller disconnects. Count only controller transports reported
+  by the trusted streaming boundary, with unique connection IDs, not browser
+  events, tabs, HTTP requests or `/api/sessions`. One surviving controller
+  connection keeps the lease; viewer connections never count. Use transport
+  liveness checks at most five seconds apart with a 15-second timeout since
+  the last confirmation for unclean loss. Expiry and reconnect race in the
+  ownership transaction using server time and the current generation.
+- At release or expiry, invalidate grants and close old streams before making
+  the slot claimable. If teardown cannot be confirmed, quarantine the slot.
+  Viewers disconnect on release and explicitly rejoin; never promote them.
+  A former owner has no priority after release: a fresh join can win a free
+  slot or get viewer access if someone else won.
+  Voluntary release is a CSRF-protected owner-only `POST /slots/{slot}/release`,
+  not a tab-close notification.
+- Persist client records and auth sessions, not ownership across restarts.
+  Rotate the lease epoch and invalidate all grants on authority or streaming
+  boundary restart; reopen claims only after fencing prior transports.
+  Keep the fixed slot-to-account mapping and volumes. Release does not reset
+  BYOND or the desktop. Viewers and successive controllers may see the same
+  screen, audio, account and residual data; use this only within a trusted
+  group. No gateway key provisions or logs into a BYOND account.
+
+#### Streaming decision: Selkies secure mode, WebSockets only
+
+Use secure mode on the existing Selkies 2.2.1 pin; no upgrade is indicated
+for this mechanism. `#shared` is only a UI hint. The
+[2.2.1 secure-mode documentation](https://github.com/selkies-project/selkies/blob/d6b9351421bd503ffa89bdee78e2bce758b1ffe5/docs/secure-mode.md)
+describes server-side roles and live revocation. A disposable loopback probe
+of the exact `Dockerfile` base digest on amd64 (X11, WebSockets, slot subfolder,
+Basic auth and collaboration off) confirmed:
+
+- The installed package reports 2.2.1 and exposes `--master-token` and
+  `--tokens-file`. Distinct tokens on raw WebSockets without a `#shared`
+  fragment received `AUTH_SUCCESS` with their provisioned controller or viewer
+  roles. The viewer was denied token-table updates (`401`) and file listing
+  (`403`).
+- Removing the controller token via `POST /api/tokens` closed its established
+  socket (`4029`) while the separate viewer remained connected. The revoked
+  token's retry upgraded but closed (`4001`) without application messages.
+  Authorize before upgrade at the gateway; Selkies' HTTP `101` alone proves
+  neither role nor presence.
+- The shipped [`provision_tokens`](https://github.com/selkies-project/selkies/blob/d6b9351421bd503ffa89bdee78e2bce758b1ffe5/src/selkies/websockets_mode.py#L8052-L8077)
+  schedules live reconciliation asynchronously.
+  A successful token-table write is not a teardown acknowledgment. The
+  gateway must close and track its relayed sockets and confirm fencing before
+  returning the slot to `free`.
+
+Use one private master credential per slot and have a single broker serialize
+whole-table updates for each player. Scope random upstream tokens per
+browser-session grant, slot, role and generation. Keep them out of browser
+URLs, cookies and logs: a WebSocket-aware boundary should terminate the
+browser connection and supply the Selkies token subprotocol only on the
+private upstream connection, and inject the token in private API requests.
+Count controller presence only after the upstream role is confirmed. Leave
+collaboration off and deny public access to token management, transport
+switching and other administrative routes. Any private status poll in secure
+mode must authenticate separately, with its credential held server-side.
+
+The base-image probe does not verify browser media, actual input denial, the
+full BYOND image or gateway integration. [#103](https://github.com/flashdim/tgstation-gateway/issues/103)
+must validate upstream credential injection with the unmodified browser client
+or adapt the client, verify controller input and viewer denial for raw input
+and privileged APIs, and prove revocation, per-slot isolation and fencing
+with real streams. Do not enable the authenticated deployment until then
+and until [#105](https://github.com/flashdim/tgstation-gateway/issues/105)
+validates the full path. WebRTC and alternate transports are out of scope.
+
+#### Trust boundary and follow-up
+
+The optional deployment must route landing and all player HTTP and
+WebSocket paths through the authenticated boundary, not the existing direct
+Traefik routes. Strip inbound reserved identity, role and forwarding headers
+before authentication; accept forwarding metadata only from explicitly
+trusted proxies. ForwardAuth validates the session cookie and returns only
+the verified `X-Gateway-Client-ID` and `X-Gateway-Session-ID` on success.
+Accept those headers only from the isolated proxy hop; never accept a browser
+role or use ForwardAuth success alone to authorize streaming. Keep the cookie
+available to ForwardAuth, then remove browser credentials and internal
+identity headers before the Selkies hop; only the role boundary may supply
+upstream credentials. Retain origin checks, require TLS, isolate player
+origins from browser and untrusted network access, and keep Docker and
+administrative APIs private. Landing's private occupancy poll is read-only.
+
+The role boundary must authorize every relevant API request, upgrade and
+reconnect. Deny unknown routes and viewer access to input, settings, clipboard,
+file transfer and other privileged actions. A transport's authority must be
+bounded by the authenticated session and a renewable fence from the lease
+authority; on loss of authority deny new traffic and close established
+streams no later than fence expiry (at most five seconds). Do not reassign
+until the prior fence has expired and the old control path is closed.
+
+Implementation handoff: [#100](https://github.com/flashdim/tgstation-gateway/issues/100)
+authentication; [#101](https://github.com/flashdim/tgstation-gateway/issues/101)
+atomic join; [#102](https://github.com/flashdim/tgstation-gateway/issues/102)
+presence and release; [#103](https://github.com/flashdim/tgstation-gateway/issues/103)
+stream enforcement; [#104](https://github.com/flashdim/tgstation-gateway/issues/104)
+landing; [#105](https://github.com/flashdim/tgstation-gateway/issues/105)
+deployment validation.
+
 ## 4. Private deployment readiness
 
 Make the single-host system practical to operate without presenting it as

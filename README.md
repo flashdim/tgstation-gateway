@@ -285,6 +285,15 @@ operators; Docker and host administrators can also reach the backends.
 Traefik-to-backend traffic is HTTP. For Cloudflare-to-origin protection, use
 Full (strict) with a valid Traefik certificate.
 
+For the planned optional authenticated deployment, see the
+[slot ownership contract](ROADMAP.md#optional-authenticated-slot-ownership-contract)
+and [design issue #99](https://github.com/flashdim/tgstation-gateway/issues/99).
+The selected login design uses operator-issued client keys, with no SSO or
+external identity provider required. This login flow is not implemented yet.
+The Selkies 2.2.1 base-image probe confirmed role credentials and live WebSocket
+revocation in isolation; the examples do not enable that boundary, and
+`#shared` does not enforce viewer permissions.
+
 **The manager has unrestricted Docker daemon access**, equivalent to host root.
 It is a privileged component, not a player-accessible API. Only the manager
 mounts the Docker socket; the landing page and player containers do
