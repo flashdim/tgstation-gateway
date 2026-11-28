@@ -7,6 +7,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -36,7 +37,10 @@ def occupancy_config(env, config):
             parsed = urlsplit(origin)
             valid = (
                 parsed.scheme in {"http", "https"}
-                and HOST_PATTERN.fullmatch(parsed.netloc)
+                and re.fullmatch(
+                    r"[A-Za-z0-9][A-Za-z0-9_.-]{0,252}(?::[0-9]{1,5})?",
+                    parsed.netloc,
+                )
                 and parsed.path in {"", "/"}
                 and not parsed.query
                 and not parsed.fragment

@@ -40,6 +40,18 @@ class OccupancyTest(unittest.TestCase):
             },
         )
         self.assertEqual(server.occupancy_config({}, self.config), {})
+        docker_config = server.SessionConfig.from_env(
+            {"GATEWAY_DEPLOYMENT_ID": "my_gateway"}
+        )
+        self.assertEqual(
+            server.occupancy_config(
+                {
+                    "GATEWAY_SLOT_STATUS_ORIGIN": "http://{deployment}-player{number}:8080"
+                },
+                docker_config,
+            ),
+            {"LGplayer01": "http://my_gateway-player01:8080/api/sessions"},
+        )
         root = server.SessionConfig.from_env({})
         self.assertEqual(
             server.occupancy_config(
