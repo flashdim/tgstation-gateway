@@ -11,7 +11,7 @@
   <a href="https://github.com/Kron4ek/Wine-Builds"><img src="https://img.shields.io/badge/Proton%20Wine-10.0--4-722F37?style=flat-square&amp;logo=wine&amp;logoColor=white" alt="Proton Wine 10.0-4"></a>
 </p>
 
-The repository currently provides an experimental single-player BYOND image, an optional landing-page prototype and a fixed-slot manager. The player streams the screen and audio; it does not host a game server or dynamically assign browser sessions, and a complete authenticated gameplay session has not been verified.
+The repository provides an experimental BYOND player image and a fixed-slot manager. Deploy through the multi-slot stack, configuring one or more slots; the player image runs one desktop per slot and does not host a game server. A complete authenticated gameplay session has not been verified.
 <img src="docs/landing-desktop.png" alt="Landing page rendered by the CI landing-screenshot job">
 
 ## Architecture
@@ -39,89 +39,49 @@ flowchart LR
     ClientN -->|"BYOND protocol"| Server
 ```
 
-The game server is outside this repository. The optional landing page returns
-slot URLs; the dashed arrow shows the browser following a selected URL to the
-proxy. The page does not forward the player connection. The proxy routes each
-slot path to its player container. Its status query is separate from gameplay,
-and the player image works without the landing page. The optional slot manager
-registers routes with Traefik; alternatively, an operator proxy can route slots
-directly. Access control and TLS remain the operator's responsibility.
+The game server is outside this repository. The dashed arrow shows the browser
+following a selected slot URL to the proxy; the landing page does not forward
+player traffic. The manager creates one player container per configured slot
+and registers its route with Traefik. Access control and TLS remain operator
+responsibilities.
 
-## Run the player
+## Deploy managed slots
 
-You need Docker Compose and an internet connection to download the image. From the repository directory, run:
-
-```sh
-docker compose -f examples/compose.yaml pull
-docker compose -f examples/compose.yaml up
-```
-
-Open [http://localhost:8080](http://localhost:8080) for the player.
-The default setup opens the BYOND pager; sign in and choose a server.
-If the image is not available from GHCR yet, build it locally as described below.
-
-The image uses Selkies' EGL KDE Plasma desktop with KWin on Wayland by
-default. Set `SELKIES_WAYLAND=false` when running Compose to compare with
-Plasma on X11/Xvfb.
-In Wayland mode, BYOND starts once Plasma shares its authenticated XWayland
-display with the gateway's launcher.
-Compose disables gamepad, microphone, and webcam forwarding by default. It
-selects H.264 and allows Selkies to use an available GPU for rendering and
-encoding; the GPU Compose override passes through `/dev/dri`. The container
-does not receive Bluetooth hardware or the host system bus, so Bluetooth is
-unavailable in this setup.
-To test the published development image explicitly in Wayland mode, run:
+Use the multi-slot deployment for one slot or more. It requires Docker Compose,
+an existing Docker network shared with Traefik, a public hostname and an
+operator-configured BYOND server. For a one-slot deployment:
 
 ```sh
-GATEWAY_IMAGE=ghcr.io/flashdim/tgstation-gateway:dev SELKIES_WAYLAND=true \
-  docker compose -f examples/compose.yaml up --pull always
+export GATEWAY_PLAY_HOST=play.example.org
+export GATEWAY_SLOT_COUNT=1
+export BYOND_SERVER=game.example.org:1337
+docker compose -f examples/compose.traefik.yaml up -d
 ```
 
-Press **Ctrl+C** to stop the running container. To remove it and its temporary player data, run:
+Increase `GATEWAY_SLOT_COUNT` to add slots. The player image remains
+manager-independent as a build artifact and for image-level testing; the
+standalone single-player Compose deployment is not supported. See
+[Managed slots behind Traefik](#managed-slots-behind-traefik) for network,
+access-control and lifecycle requirements.
 
-```sh
-docker compose -f examples/compose.yaml down
-```
+## Landing page and occupancy
 
-The Compose example mounts the host's `/etc/localtime` read-only so the
-container uses the host's date, time and timezone. Set `TZ` (for example
-`TZ=Europe/Berlin`) to override the timezone. On hosts without
-`/etc/localtime`, remove that volume and set `TZ`.
-
-## Test landing page
-
-The optional landing-page prototype runs as a separate localhost-only Compose
-service. Build the image locally from the repository root:
-
-```sh
-docker build -f landing/Dockerfile -t tgstation-gateway-landing:local .
-```
-
-Compose defaults to `ghcr.io/flashdim/tgstation-gateway-landing:latest`.
-Before the first release, or to try the latest CI build, select the development
-image with `GATEWAY_LANDING_IMAGE=ghcr.io/flashdim/tgstation-gateway-landing:dev`.
-To use the image built locally, set
-`GATEWAY_LANDING_IMAGE=tgstation-gateway-landing:local`. Then
-`docker compose -f examples/compose.yaml --profile landing up` starts the landing
-page with the player; without `--profile landing` it is not started. Open [http://localhost:8000](http://localhost:8000), or set
-`GATEWAY_LANDING_PORT` to choose another host port.
-
-The landing server validates slot configuration at startup and generates
-`slots.js` and `slots.json` from slot configuration and live viewer observations; no
-configuration file is mounted. Compose passes these variables through:
+The managed stack includes the landing page. It validates slot configuration
+at startup and generates `slots.js` and `slots.json` from configuration and
+live viewer observations; no configuration file is mounted.
 
 | Variable                     | Default                                                              | Meaning                                                                           |
 | ---------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `GATEWAY_PLAY_HOST`          | `localhost:${GATEWAY_PORT:-8080}`                                    | DNS name, with optional port, that serves player sessions                         |
-| `GATEWAY_PLAY_SCHEME`        | see below                                                            | `http` or `https`; defaults to `http` for localhost, else `https`                 |
-| `GATEWAY_SLOT_COUNT`         | `1`                                                                  | Number of slots, 1–99                                                             |
+| `GATEWAY_PLAY_HOST`          | required                                                             | DNS name served by Traefik                                                        |
+| `GATEWAY_PLAY_SCHEME`        | `https`                                                              | Public scheme used in slot links                                                  |
+| `GATEWAY_SLOT_COUNT`         | `4`                                                                  | Number of slots, 1–99; use `1` for one managed slot                               |
 | `GATEWAY_ACCOUNT_PREFIX`     | `LGplayer`                                                           | Slot accounts are the prefix plus a two-digit number (`LGplayer01`)               |
-| `GATEWAY_SLOT_PATH`          | `/`                                                                  | URL path per slot; `{account}` and `{number}` are substituted                     |
-| `GATEWAY_DEPLOYMENT_ID`      | `local`                                                              | Stable deployment identity; use a unique value per deployment on a Docker host    |
+| `GATEWAY_SLOT_PATH`          | `/{account}/`                                                        | URL path per slot; `{account}` and `{number}` are substituted                     |
+| `GATEWAY_DEPLOYMENT_ID`      | `tgportals`                                                          | Stable deployment identity; use a unique value per deployment on a Docker host    |
 | `GATEWAY_QUERY_HOST`         | empty                                                                | Game server DNS name or IPv4 address, as seen by the landing container            |
 | `GATEWAY_QUERY_PORT`         | empty                                                                | Game server BYOND port, 1–65535                                                   |
-| `GATEWAY_SLOT_STATUS_ORIGIN` | `http://player:8080` in single-player Compose; empty outside Compose | Private Selkies origin template; supports `{deployment}`, `{account}`, `{number}` |
-| `GATEWAY_SLOT_STATUS_PATH`   | `/` in single-player Compose; slot path otherwise                    | Private Selkies path prefix; supports `{account}` and `{number}`                  |
+| `GATEWAY_SLOT_STATUS_ORIGIN` | `http://{deployment}-player{number}:8080`                            | Private Selkies origin template                                                  |
+| `GATEWAY_SLOT_STATUS_PATH`   | slot path                                                             | Private Selkies path prefix                                                      |
 
 Occupancy comes from each player's prefixed `/api/sessions` endpoint, not
 container health, BYOND player counts, or the unused session lifecycle registry.
@@ -148,21 +108,11 @@ details or private backend addresses. Do not publish additional backend ports or
 weaken external authorization to enable polling.
 
 The status path must match the player's Selkies subfolder, independently of
-the public slot URL and any proxy path rewriting. For example, when a proxy
-strips `/player/` and Selkies serves at `/`, use `GATEWAY_SLOT_PATH=/player/`
-and `GATEWAY_SLOT_STATUS_PATH=/`. Unset or empty status paths use each public
-slot path. Single-player Compose defaults the status path to `/`, matching its
-root-mounted private `player` backend; override it if the backend uses a
-subfolder. The fixed-slot generator uses each player's slot path instead.
-For multiple real players use the fixed-slot generator or managed Traefik
-deployment below, which configure every player's origin automatically. Merely
-increasing the single-player Compose slot count does not create extra players.
-Existing deployments need the updated landing image and Compose configuration;
-regenerate fixed-slot Compose files before applying them. To verify manually,
-connect a viewer to each slot, check IN USE on an already-open landing tab,
-disconnect and check OPEN, then stop a player and check UNKNOWN. These paths
-are covered with HTTP fixtures; real Selkies deployment behavior remains to be
-verified by the operator.
+the public slot URL and any proxy path rewriting. The manager configures the
+per-slot path and private origin. To verify manually, connect a viewer to each
+slot, check IN USE on an already-open landing tab, disconnect and check OPEN,
+then stop a player and check UNKNOWN. These paths are covered with HTTP
+fixtures; real Selkies deployment behavior remains to be verified by the operator.
 
 Set both query variables to enable the game status panel. These identify the
 DreamDaemon game server, not the player-streaming host in `GATEWAY_PLAY_HOST`
@@ -183,15 +133,16 @@ before the round starts. Errors, invalid replies and stale data show
 status query answered, not that joining or gameplay works. Compatibility with
 the operator's actual game build remains to be verified.
 
-For example, to list two slots at `https://play.lazorgator.party/LGplayer01/`
-and `https://play.lazorgator.party/LGplayer02/`:
+For example, to list two managed slots at
+`https://play.example.org/LGplayer01/` and
+`https://play.example.org/LGplayer02/`:
 
 ```sh
-GATEWAY_PLAY_HOST=play.lazorgator.party \
+GATEWAY_PLAY_HOST=play.example.org \
 GATEWAY_SLOT_COUNT=2 \
-GATEWAY_SLOT_PATH='/{account}/' \
 GATEWAY_DEPLOYMENT_ID=my-gateway \
-docker compose -f examples/compose.yaml --profile landing up
+BYOND_SERVER=game.example.org:1337 \
+docker compose -f examples/compose.traefik.yaml up -d
 ```
 
 With more than one slot, `GATEWAY_SLOT_PATH` must contain `{account}` or
@@ -200,69 +151,11 @@ digits, `_` or `-`. Paths permit ASCII letters, digits, `.`, `_`, `~`, `/`, `-`
 and the two placeholders; `.` and `..` segments, repeated slashes, percent
 encoding, query strings and fragments are rejected. These checks validate the
 landing configuration, not requests to the proxy. The landing page only builds
-these links; a proxy must route each path to the corresponding player
-container. The example Compose file runs one player, so
-only a single-slot configuration reaches a working player without additional
-routing. Fixed deployments require paths ending in `/`. Invalid values stop
-the landing container at startup with an error naming the variable. Startup
-logs list each generated slot URL.
+these links; the manager configures Traefik to route each path to its
+corresponding player. Invalid values stop the landing container at startup
+with an error naming the variable. Startup logs list each generated slot URL.
 
-### Fixed account containers
-
-The fixed deployment starts one player per configured account, without creating
-or deleting containers on browser connections. For example:
-
-```sh
-export GATEWAY_SLOT_COUNT=2 GATEWAY_SLOT_PATH='/{account}/'
-export GATEWAY_PLAY_HOST=play.example.org GATEWAY_DEPLOYMENT_ID=my-gateway
-export BYOND_SERVER=game.example.org:1337
-export GATEWAY_FIXED_LANDING=1
-umask 077
-tmp=$(mktemp /tmp/gateway-compose.XXXXXXXX)
-if python3 examples/fixed-slots.py > "$tmp" &&
-  mv "$tmp" /tmp/gateway-compose.json; then
-  docker compose -f /tmp/gateway-compose.json up -d --remove-orphans
-else
-  rm -f "$tmp"
-  echo "Generation or replacement failed; existing deployment was not changed." >&2
-fi
-```
-
-The generator requires Docker Engine 28 or newer and Docker Compose, and uses the player settings in
-`examples/compose.yaml` and requires an operator-configured `BYOND_SERVER`.
-Each account receives a separate service, Wine and
-data volumes, bridge network and loopback port: `GATEWAY_PORT` (default 8080) for slot 01,
-then consecutive ports. It rejects port overflow and a landing-port collision.
-The optional landing service is included when `GATEWAY_FIXED_LANDING=1`.
-It joins each slot's otherwise separate bridge network to observe occupancy at
-`http://player{number}:8080`. Players still do not share networks with one
-another, but the landing container is now a trusted observer capable of reaching
-every desktop backend; do not run untrusted code in it.
-To include the existing GPU override, set `GATEWAY_FIXED_GPU=1` and
-`DRI_RENDER_GID` to the host render-node group ID before generating.
-Keep `GATEWAY_DEPLOYMENT_ID` stable and unique per deployment; it determines the
-Compose project. Re-generate the file and run the same `up` command when
-changing configuration or count. `--remove-orphans` removes old services in
-that Compose project only. Do not share that project with unrelated services
-or override its name with `COMPOSE_PROJECT_NAME` or `-p`. When reducing the
-count, removed accounts' volumes remain; inspect and remove them separately
-when their data is no longer needed.
-
-Containers use Docker's `unless-stopped` restart policy. Docker restarts an
-exited container and, when the daemon starts, restarts containers that were not
-manually stopped. A manual stop persists across daemon restarts; an unhealthy
-but running container is not restarted by this policy. Removing a container
-externally also requires another `up`. The example sets an 8 GiB memory limit,
-two CPUs, 2048 PIDs (Dream Seeker with WebView2 exhausted 512 and crashed)
-and a 6 GiB shared-memory limit per player; these are not measured recommendations. Monitor
-startup and health and ensure sufficient host resources and Docker bridge address
-pools for all slots. `docker compose -f
-/tmp/gateway-compose.json down` stops the deployment but retains the named
-account volumes. `down -v` deletes volumes declared in the current configuration,
-but not necessarily orphan volumes from earlier configurations. Deletion is not
-secure erasure. Treat volumes, container layers and backups as sensitive.
-
-#### Managed slots behind Traefik
+## Managed slots behind Traefik
 
 `examples/compose.traefik.yaml` starts the landing page and a slot manager.
 The manager creates one persistent player container per slot, registers its
@@ -309,7 +202,7 @@ From a repository checkout, with Docker Engine 28 or newer, Docker Compose 2.23.
 export GATEWAY_PLAY_HOST=www.lazorgator.party
 export GATEWAY_TRAEFIK_NETWORK=public GATEWAY_TRAEFIK_ENTRYPOINT=https
 export GATEWAY_DEPLOYMENT_ID=tgportals
-export GATEWAY_SLOT_COUNT=4
+export GATEWAY_SLOT_COUNT=1
 export BYOND_SERVER=tgstation:1337
 export GATEWAY_QUERY_HOST=tgstation GATEWAY_QUERY_PORT=1337
 # Use the development tags if a latest release is not available.
@@ -373,11 +266,10 @@ the progress record. Volumes left behind by missing containers are reused
 after checking their ownership labels. Unowned containers and volumes are
 rejected, not deleted. Subsequent reconciliation passes only start stopped
 players or recreate missing or changed ones, also retaining their volumes.
-Managed players use WebSocket mode, the project's seccomp profile, and the same
-8 GiB memory and 6 GiB shared-memory limits as the fixed-slot example. The
-manager forwards its `SELKIES_` environment
-variables to every player; the Compose example supplies the same defaults as
-the standalone player. Set these in the shell or Compose `.env` file and rerun
+Managed players use WebSocket mode, the project's seccomp profile, an 8 GiB
+memory limit and a 6 GiB shared-memory limit per player. These are not measured
+recommendations. The manager forwards its `SELKIES_` environment variables to
+every player. Set these in the shell or Compose `.env` file and rerun
 `docker compose -f examples/compose.traefik.yaml up -d` to apply changes;
 players are recreated with their data retained. For additional Selkies settings,
 add them to the manager service's environment in a Compose override. The
@@ -423,9 +315,6 @@ and according to your data-retention policy; it may contain credentials.
 The managed player mounts only the BYOND documents volume into the image's Wine
 prefix, so recreating a player uses the BYOND installation and Wine prefix from
 the new image. A container restart without recreation does not replace its image.
-The generated fixed-slot deployment described above still mounts the entire Wine
-prefix and therefore retains its old BYOND installation on image updates; its
-prefix must be upgraded separately while preserving saved credentials.
 
 The launcher sets BYOND's `userpath` to `C:\users\steamuser\Documents\BYOND\`.
 Treat BYOND documents, legacy Wine volumes and their backups as sensitive: they contain saved credentials.
@@ -467,10 +356,9 @@ check player logs and health after enabling it.
 
 The manager-created player containers and their named volumes are **not**
 Compose services or Compose-managed volumes. `docker compose down` stops the
-manager and landing page but does **not** stop or remove the players; `down -v` does
-not delete their data. Inspect and deliberately stop/remove them and their
-volumes separately when no longer needed. Their volume names differ from the
-`fixed-slots.py` deployment; no account data is migrated automatically.
+manager and landing page but does **not** stop or remove the players; `down -v`
+does not delete their data. Inspect and deliberately stop/remove them and their
+volumes separately when no longer needed.
 
 The generated Traefik middleware strips cookies, authorization and known
 Cloudflare Access credential headers before forwarding, but does not validate
@@ -486,8 +374,8 @@ every signed-in client can still access every slot and its persistent data.
 It does not enforce slot ownership, viewer roles or terminate existing streams
 on logout, expiry or key rotation. Do not expose this incomplete deployment as
 secure; [#48](https://github.com/flashdim/tgstation-gateway/issues/48) tracks
-the remaining enforcement. The standalone player and the default Compose
-deployment do not require this service.
+the remaining enforcement. The managed deployment without this overlay does
+not require the auth service and does not provide authenticated ownership.
 
 Use a dedicated Docker network accessible only to Traefik, landing, auth and
 the managed players, and assign Traefik a stable address on that network.
@@ -659,78 +547,10 @@ browser on a test deployment and check the same container and BYOND process
 remain; record the result separately from startup or gameplay checks.
 
 The landing page lists configured account links and observed viewer occupancy,
-not container health or authenticated ownership. With
-the external-proxy deployment, the operator must route each generated path to
-the matching loopback port and enforce authenticated ownership **before** routing,
-including WebSockets and any viewer access. An account name or path alone is
-not proof of ownership. Protect the landing page and direct player ports; do
-not expose Docker or unauthenticated streams to players.
-
-#### Two-account nginx example
-
-`examples/nginx-fixed-slots.conf` is an optional external boundary for the
-two-account configuration above, using nginx HTTP Basic authentication over
-TLS. It maps `/LGplayer01/` to loopback port 8080 and `/LGplayer02/` to
-8081, with a separate password file per account. The fixed-slot generator
-sets each player's `SELKIES_SUBFOLDER` to its configured path; nginx must pass
-the prefix through unchanged. The example uses `SELKIES_MODE=websockets`;
-WebRTC is not covered. The proxy does not manage containers or expose Docker.
-
-Before enabling it, the operator must:
-
-1. Use the fixed deployment settings shown above with the default account
-   prefix and ports (`GATEWAY_PORT=8080`), and keep `SELKIES_MODE=websockets`.
-   Adapt **every** nginx location, port, account and password file if those
-   settings change. Do not leave an old route enabled after reassignment.
-2. Install nginx on the Docker host. Configure a valid certificate and private
-   key at the paths in the example, replace **both** `play.example.org`
-   occurrences with the public DNS name, and ensure the nginx master can read
-   the key. Include the example server block in nginx's `http` configuration.
-   Configure certificate renewal and test with `nginx -t` before reload.
-3. Create `/etc/nginx/gateway/LGplayer01.htpasswd` and
-   `/etc/nginx/gateway/LGplayer02.htpasswd` with `htpasswd -c -B FILE USER`,
-   entering a distinct strong password interactively for each. Each file must
-   contain **only** the identity or identities explicitly authorized for that
-   account; anyone in that file can control or view that desktop. Do not reuse
-   credentials across accounts. Protect the directory, files and backups while
-   allowing nginx workers to read the password files. Never commit them.
-4. Ensure no other nginx virtual host, proxy, host listener, firewall rule,
-   Docker network or forwarded port exposes either backend. The example
-   deliberately returns 404 for other paths and does not serve the landing
-   page; protect the landing separately if it is published. Only trusted
-   administrators and processes may access loopback, the Docker daemon or
-   container networks. Docker port publishing and host firewall rules must be
-   verified for IPv4 **and** IPv6 on the actual host.
-
-Basic authentication is only one possible external implementation, not a
-requirement to use nginx or a particular identity provider. The example
-authenticates all paths under each slot, including assets, API requests,
-WebSocket upgrades and viewer traffic; it removes the Basic credential before
-forwarding and disables nginx access logs. Protect and review error logs too:
-do not record credentials, tokens, query strings or player data. The default
-Selkies same-origin WebSocket protection must not be relaxed. `#shared` is a
-browser-side viewer selection, not a secret or an authorization decision;
-viewing still requires access to the account, and anyone authorized for that
-account can also open its controller.
-
-This Basic-auth example is not compatible with WebKit browsers that omit
-Basic credentials from WebSocket handshakes: nginx will reject their streams.
-Selkies' own Basic-auth socket cookie does not authenticate to nginx. Use a
-separately verified external cookie-based authentication boundary if those
-browsers are required; do not bypass authorization for upgrades.
-
-The integration test `python3 -m unittest discover -s tests -p test_fixed_proxy.py`
-requires nginx and OpenSSL; it otherwise skips. It exercises this configuration
-over TLS with two instrumented mock backends, including denied cross-account,
-forged-header, unknown-host, traversal and WebSocket requests. It does not
-prove host firewall isolation or live media. In a disposable local check of the
-pinned Selkies 2.2.1 base image with `/LGplayer01/`, nginx served the page,
-manifest, JavaScript and health endpoint, rejected an unauthenticated upgrade,
-and forwarded an authenticated `/api/websockets` upgrade (101); a disallowed
-browser Origin was rejected (403). The missing-slash path returned 404, not a
-redirect. This does not verify the full player image, viewer behavior, media
-or gameplay. Recheck all paths, redirects and browser requests on the actual
-deployment after changing Selkies, proxy or transport settings.
+not container health or authenticated ownership. Protect the landing and every
+Traefik player route with the operator's access boundary, including WebSockets
+and viewer access. An account name or path alone is not proof of ownership.
+Do not expose Docker or unauthenticated streams to players.
 
 #### External boundary verification
 
@@ -789,24 +609,6 @@ documented grace period guarantees a particular teardown time. Separately
 record actual gameplay results and failures; fixture, startup and health checks
 do not establish login, streaming, viewing or playability.
 
-#### Fixed-slot acceptance audit
-
-On 2026-11-25, the fixed-slot tests were run locally against Docker Engine
-28.0.4 and Compose 2.38.2 with the pinned Alpine fixture: 16 tests passed.
-They exercised two distinct read-only key mounts, separate Wine and data
-volumes, inter-slot connectivity rejection, process restart, recreation,
-count changes, invalid configuration, a failed service addition, selected
-volume cleanup and an unrelated fixture deployment. Capacity and resource
-limits were checked as configuration, not under load. The fixture replaces
-the player image and removes published ports; these results do not verify
-BYOND, browser access or direct-port protection.
-
-The local nginx/OpenSSL proxy test also passed against two mock backends. It
-checked that unauthorized and cross-account HTTP and WebSocket requests,
-including a simulated viewer URL, did not reach either backend. It did not
-test a real viewer, media stream, host firewall or the operator's boundary.
-These fixture results are separate from startup and health smoke tests.
-
 The acceptance criteria in [#56](https://github.com/flashdim/tgstation-gateway/issues/56)
 remain open. Closed issues #61–#68 and merged PRs #73 and #76 are historical
 implementation records, not evidence that the manual checks passed. The
@@ -851,13 +653,6 @@ image validation and may refer to a build that later fails validation.
 
 ## Start a game when a viewer connects
 
-For a standalone player, set the server and the expected BYOND account:
-
-```sh
-BYOND_ACCOUNT=LGplayer01 BYOND_SERVER=server.example.org:1337 \
-  docker compose -f examples/compose.yaml up
-```
-
 Session behavior:
 
 - **Container start:** only the BYOND pager (`byond.exe`) starts, in the system tray.
@@ -886,29 +681,21 @@ Session behavior:
   observation does not confirm pager login, initialization, or connection to
   the server.
 
-Without both `BYOND_SERVER` and `BYOND_ACCOUNT`, only the pager starts automatically.
-An invalid `BYOND_SERVER` prevents Dream Seeker from starting but leaves the
-pager running. The managed deployment and fixed-slot
-generator set `BYOND_ACCOUNT` per slot. Any Selkies client, including a viewer,
-counts as connected; Dream Seeker stops only when no client remains. The check confirms only that a key block is present, not that BYOND
-authenticated or selected that account.
-
-The standalone example does not mount persistent BYOND documents by default;
-add a volume at `/home/ubuntu/.wine/drive_c/users/steamuser/Documents/BYOND`
-to retain saved logins across container recreation while using the new image's
-Wine prefix. An existing full-prefix volume requires a separate backup and
-migration of that directory. The player healthcheck requires the pager and Selkies, not Dream
-Seeker, so waiting for a viewer or saved login does not make the desktop unhealthy.
+The manager sets both `BYOND_SERVER` and the slot's `BYOND_ACCOUNT`. An invalid
+server prevents Dream Seeker from starting but leaves the pager running. Any
+Selkies client, including a viewer, counts as connected; Dream Seeker stops
+only when no client remains. The check confirms only that a key block is
+present, not that BYOND authenticated or selected that account. The player
+healthcheck requires the pager and Selkies, not Dream Seeker, so waiting for a
+viewer or saved login does not make the desktop unhealthy.
 
 ### Diagnosing disconnects and chat storage
 
-The standalone Compose player and the fixed-slot examples allow up to 6 GiB
-in `/dev/shm` per player as an experimental starting point. Shared memory is
-charged against the container's total memory limit: the fixed-slot and managed
-examples allow 8 GiB total, not 8 GiB plus 6 GiB. These ceilings are not
-reservations or measured requirements, and increasing them has not been shown
-to fix disconnects. Ensure the host has enough memory for all active players;
-adjust the example limits to suit measured use.
+Each managed player is configured with up to 6 GiB in `/dev/shm` and an 8 GiB
+total memory limit. Shared memory is charged against the total limit; these
+ceilings are not reservations or measured requirements, and increasing them
+has not been shown to fix disconnects. Ensure the host has enough memory for
+all active players and adjust limits to suit measured use.
 
 During a reproduction, identify the affected player container and compare
 `docker exec <player> df -h /dev/shm`, `docker stats <player>`, and
@@ -991,14 +778,8 @@ overwritten. Plasma's default slide interval is 15 minutes. To add
 images to the built-in collection, place them in `landing/assets/wallpapers/`, record
 their attribution and license, and rebuild the image.
 
-To replace the collection without rebuilding, bind-mount an operator-supplied
-directory of images read-only at `/usr/share/tgstation-gateway/wallpapers`
-before starting a fresh container.
-For example, add this under the Compose player's `volumes`:
-
-```yaml
-- /absolute/path/to/wallpapers:/usr/share/tgstation-gateway/wallpapers:ro
-```
+To replace the collection, create a customized player image with the desired
+wallpapers and attribution, then select that image through `GATEWAY_IMAGE`.
 
 ### Desktop verification
 
@@ -1012,7 +793,8 @@ application window overlaps the panel, verify that the slideshow changes
 images, then connect to a test server and
 capture the game window with the panel dodging it. Record the image digest,
 display mode, screenshots and any failures separately from startup or health
-checks.
+checks. Run these checks by deploying one managed slot (`GATEWAY_SLOT_COUNT=1`),
+not by starting a standalone player container.
 
 Selkies follows the browser's display size by default. Common stream and
 display settings can be overridden with `SELKIES_MODE` (default `websockets`;
@@ -1025,27 +807,28 @@ The WebSocket default has not yet been verified through a reverse proxy in an
 interactive session. WebRTC may require additional network
 configuration; an HTTP reverse proxy alone does not necessarily carry its media.
 
-To use a fixed size:
+To use a fixed size, set these variables in the shell or Compose `.env` file
+and restart the manager:
 
 ```sh
 SELKIES_MANUAL_WIDTH=1280 SELKIES_MANUAL_HEIGHT=720 \
-  docker compose -f examples/compose.yaml up
+  docker compose -f examples/compose.traefik.yaml up -d
 ```
 
-The Selkies interface title and sidebar controls can be overridden with the
-`SELKIES_UI_*` settings in `examples/compose.yaml`. File transfers and printing
-default to disabled (`SELKIES_FILE_TRANSFERS=none` and
+The Selkies interface title and sidebar controls can be overridden with
+`SELKIES_UI_*` environment variables in the shell or Compose `.env` file.
+File transfers and printing default to disabled (`SELKIES_FILE_TRANSFERS=none` and
 `SELKIES_PRINTING_ENABLED=false`).
-
-Change the local web address port with `GATEWAY_PORT`, for example `GATEWAY_PORT=8081`.
 
 ## Build locally
 
-To build the image from this repository and use it with Compose:
+Build the player image from this repository, then tell the manager to use the
+local image:
 
 ```sh
 docker buildx build --load --platform linux/amd64 -t tgstation-gateway-player .
-GATEWAY_IMAGE=tgstation-gateway-player docker compose -f examples/compose.yaml up
+GATEWAY_IMAGE=tgstation-gateway-player GATEWAY_IMAGE_POLICY=local \
+  docker compose -f examples/compose.traefik.yaml up -d
 ```
 
 The package layer upgrades available OS packages, removes selected applications
@@ -1073,6 +856,6 @@ Build-time Wine errors are still logged.
 
 - This is an early experiment. Fixed account containers and their persistent data are not yet verified with real gameplay or authenticated routing.
 - BYOND rendering and gameplay are not fully verified. A successful start does not guarantee that every game or interface will work correctly.
-- The example is bound to your local machine. The browser stream is not protected by default; do not expose it directly to the internet. Arrange your own access controls and secure connection if you need remote access.
+- The default managed routes do not authenticate or authorize users. Do not expose them directly to the internet; configure and verify an external access boundary before sharing access.
 
 See the [roadmap](ROADMAP.md) for planned work and known gaps.
