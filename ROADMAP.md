@@ -265,15 +265,20 @@ Basic auth and collaboration off) confirmed:
   roles. The viewer was denied token-table updates (`401`) and file listing
   (`403`).
 - Removing the controller token via `POST /api/tokens` closed its established
-  socket (`4029`) while the separate viewer remained connected. The revoked
-  token's retry upgraded but closed (`4001`) without application messages.
+  socket while the separate viewer remained connected. At the pinned 2.2.1
+  source, revoked/role-changed sockets close with `4002`, invalid tokens close
+  with `4001`, and reconnect rate limiting uses `4029`. A revoked token's retry
+  upgraded but closed (`4001`) without application messages in the probe.
   Authorize before upgrade at the gateway; Selkies' HTTP `101` alone proves
-  neither role nor presence.
+  neither role nor presence. The gateway must observe the post-upgrade
+  `AUTH_SUCCESS` message and its role before counting a controller transport.
 - The shipped [`provision_tokens`](https://github.com/selkies-project/selkies/blob/d6b9351421bd503ffa89bdee78e2bce758b1ffe5/src/selkies/websockets_mode.py#L8052-L8077)
-  schedules live reconciliation asynchronously.
-  A successful token-table write is not a teardown acknowledgment. The
-  gateway must close and track its relayed sockets and confirm fencing before
-  returning the slot to `free`.
+  schedules live reconciliation asynchronously. `POST /api/tokens` replaces
+  the entire token table, and the HTTP response does not await established
+  socket teardown. `--tokens-file` polling adds up to two seconds before
+  reconciliation. Serialize table updates and track/close gateway-relayed
+  sockets; neither a successful token-table write nor HTTP `101` is a teardown
+  acknowledgment. Confirm fencing before returning a slot to `free`.
 
 Use one private master credential per slot and have a single broker serialize
 whole-table updates for each player. Scope random upstream tokens per

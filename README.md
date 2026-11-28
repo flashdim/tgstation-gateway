@@ -571,6 +571,16 @@ token-table update. Run exactly one authority for a deployment: independent
 processes or replicas do not share ownership state. Restarting the authority or
 stream boundary requires fencing and a new epoch before claims resume.
 
+`ControllerPresence` is the in-process coordinator for a trusted streaming
+adapter. It counts only explicitly confirmed controller connections, supports
+multiple connection IDs, uses a 30-second connect/reconnect grace and expires
+an unclean connection after 15 seconds without a heartbeat. Its caller must
+invoke `sweep()` at least every five seconds and implement `fence_generation`
+and `fence_all`; it never frees a slot unless the adapter confirms fencing.
+Viewer connections are not recorded. A release request without this coordinator
+quarantines the lease and returns `503`, rather than treating an unavailable
+revocation boundary as a successful release.
+
 Once installed and safely routed through the trusted proxy, authenticated
 `GET /_gateway/ownership` returns per-slot `free`, `yours`, `occupied`, or
 `unknown` without other client IDs. An origin-checked JSON
@@ -582,8 +592,13 @@ are bound to the browser session, slot and generation. Reads and other requests
 do not claim a slot. The role boundary must revalidate grants and session
 validity and fence streams on logout, rotation, revocation or loss of authority.
 
-Controller presence, 30-second connect/reconnect grace, lease expiry, actual
-stream fencing and viewer input denial are not implemented here. Until
+The example deployment does not construct or connect `ControllerPresence` to a
+Selkies stream boundary. Selkies 2.2.1's secure mode supports controller/viewer
+tokens, but its WebSocket endpoint upgrades before validating the token and
+revocation reconciliation is asynchronous. A gateway must observe the
+post-upgrade authentication result and confirm established streams are closed;
+the token-table API response alone is not that confirmation. No such adapter or
+viewer input-denial path is deployed here. Until
 [#102](https://github.com/flashdim/tgstation-gateway/issues/102),
 [#103](https://github.com/flashdim/tgstation-gateway/issues/103), and the
 landing integration are completed and validated, do not enable this as

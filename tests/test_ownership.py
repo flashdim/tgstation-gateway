@@ -371,7 +371,13 @@ class OwnershipTest(unittest.TestCase):
                     request("POST", "/slots/LGplayer01/release", self.session, body={})[
                         0
                     ],
-                    200,
+                    503,
+                )
+                self.assertEqual(
+                    json.loads(request("GET", "/_gateway/ownership", self.session)[2])[
+                        "LGplayer01"
+                    ],
+                    "unknown",
                 )
                 self.assertEqual(
                     request("POST", path, self.other_session, body={"intent": "play"})[
