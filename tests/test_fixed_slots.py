@@ -126,6 +126,7 @@ class FixedSlotsTest(unittest.TestCase):
             landing["environment"]["GATEWAY_SLOT_STATUS_ORIGIN"],
             "http://player{number}:8080",
         )
+        self.assertNotIn("GATEWAY_SLOT_STATUS_PATH", landing["environment"])
         for number in (1, 2):
             self.assertEqual(
                 config["services"][f"player{number:02}"]["networks"],

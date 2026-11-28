@@ -121,6 +121,7 @@ configuration file is mounted. Compose passes these variables through:
 | `GATEWAY_QUERY_HOST`         | empty                                                                | Game server DNS name or IPv4 address, as seen by the landing container            |
 | `GATEWAY_QUERY_PORT`         | empty                                                                | Game server BYOND port, 1–65535                                                   |
 | `GATEWAY_SLOT_STATUS_ORIGIN` | `http://player:8080` in single-player Compose; empty outside Compose | Private Selkies origin template; supports `{deployment}`, `{account}`, `{number}` |
+| `GATEWAY_SLOT_STATUS_PATH`   | `/` in single-player Compose; slot path otherwise                    | Private Selkies path prefix; supports `{account}` and `{number}`                  |
 
 Occupancy comes from each player's prefixed `/api/sessions` endpoint, not
 container health, BYOND player counts, or the unused session lifecycle registry.
@@ -141,7 +142,13 @@ expose only slot configuration and boolean/null occupancy, never Selkies session
 details or private backend addresses. Do not publish additional backend ports or
 weaken external authorization to enable polling.
 
-The single-player Compose example configures its private `player` backend.
+The status path must match the player's Selkies subfolder, independently of
+the public slot URL and any proxy path rewriting. For example, when a proxy
+strips `/player/` and Selkies serves at `/`, use `GATEWAY_SLOT_PATH=/player/`
+and `GATEWAY_SLOT_STATUS_PATH=/`. Unset or empty status paths use each public
+slot path. Single-player Compose defaults the status path to `/`, matching its
+root-mounted private `player` backend; override it if the backend uses a
+subfolder. The fixed-slot generator uses each player's slot path instead.
 For multiple real players use the fixed-slot generator or managed Traefik
 deployment below, which configure every player's origin automatically. Merely
 increasing the single-player Compose slot count does not create extra players.

@@ -14,7 +14,13 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from sessions import ConfigError, HOST_PATTERN, SessionConfig, SlotRegistry
+from sessions import (
+    ConfigError,
+    HOST_PATTERN,
+    PATH_PATTERN,
+    SessionConfig,
+    SlotRegistry,
+)
 
 PAGE_ROOT = "/srv/landing"
 STATUS_INTERVAL = 5
@@ -26,6 +32,17 @@ def occupancy_config(env, config):
     template = env.get("GATEWAY_SLOT_STATUS_ORIGIN", "").strip()
     if not template:
         return {}
+    prefix = env.get("GATEWAY_SLOT_STATUS_PATH", "").strip()
+    if prefix:
+        leftover = re.sub(r"\{(?:account|number)\}", "", prefix)
+        if (
+            not PATH_PATTERN.fullmatch(prefix)
+            or "//" in prefix
+            or {".", ".."} & set(prefix.split("/"))
+            or "{" in leftover
+            or "}" in leftover
+        ):
+            raise ConfigError("GATEWAY_SLOT_STATUS_PATH must be a valid path template")
     endpoints = {}
     for slot in config.slots:
         origin = (
@@ -52,8 +69,15 @@ def occupancy_config(env, config):
             raise ConfigError(
                 "GATEWAY_SLOT_STATUS_ORIGIN must expand to HTTP(S) origins"
             )
+        path = (
+            prefix.replace("{account}", slot.account).replace(
+                "{number}", f"{slot.number:02d}"
+            )
+            if prefix
+            else slot.path
+        )
         endpoints[slot.account] = (
-            origin.rstrip("/") + slot.path.rstrip("/") + "/api/sessions"
+            origin.rstrip("/") + path.rstrip("/") + "/api/sessions"
         )
     return endpoints
 

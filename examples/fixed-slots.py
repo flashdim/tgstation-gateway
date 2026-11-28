@@ -93,6 +93,7 @@ def compose_config(env):
         landing["environment"]["GATEWAY_SLOT_STATUS_ORIGIN"] = (
             "http://player{number}:8080"
         )
+        landing["environment"].pop("GATEWAY_SLOT_STATUS_PATH", None)
         landing["restart"] = "unless-stopped"
         landing_port = int(landing["ports"][0]["published"])
         if first_port <= landing_port < first_port + len(config.slots):

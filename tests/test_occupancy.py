@@ -78,6 +78,81 @@ class OccupancyTest(unittest.TestCase):
                     {"GATEWAY_SLOT_STATUS_ORIGIN": origin}, self.config
                 )
 
+    def test_independent_status_paths(self):
+        for prefix, paths in (
+            ("/", ["/api/sessions"] * 3),
+            (
+                "/backend/{number}/{account}/",
+                [f"/backend/{n:02}/LGplayer{n:02}/api/sessions" for n in range(1, 4)],
+            ),
+            ("", [f"/LGplayer{n:02}/api/sessions" for n in range(1, 4)]),
+        ):
+            with self.subTest(prefix=prefix):
+                endpoints = server.occupancy_config(
+                    {
+                        "GATEWAY_SLOT_STATUS_ORIGIN": "http://player:8080",
+                        "GATEWAY_SLOT_STATUS_PATH": prefix,
+                    },
+                    self.config,
+                )
+                self.assertEqual(
+                    list(endpoints.values()),
+                    [f"http://player:8080{path}" for path in paths],
+                )
+        for prefix in (
+            "relative",
+            "//host",
+            "/../",
+            "/./",
+            "/bad?x=1",
+            "/{unknown}/",
+            "/{account",
+        ):
+            with self.subTest(prefix=prefix), self.assertRaises(server.ConfigError):
+                server.occupancy_config(
+                    {
+                        "GATEWAY_SLOT_STATUS_ORIGIN": "http://player:8080",
+                        "GATEWAY_SLOT_STATUS_PATH": prefix,
+                    },
+                    self.config,
+                )
+
+    def test_prefixed_public_slot_polls_root_backend(self):
+        requests = []
+
+        class Player(BaseHTTPRequestHandler):
+            def do_GET(self):
+                requests.append(self.path)
+                self.send_response(200 if self.path == "/api/sessions" else 404)
+                self.end_headers()
+                self.wfile.write(b'{"sessions": []}')
+
+            def log_message(self, *args):
+                pass
+
+        config = server.SessionConfig.from_env({"GATEWAY_SLOT_PATH": "/player/"})
+        with ThreadingHTTPServer(("127.0.0.1", 0), Player) as player:
+            thread = threading.Thread(target=player.serve_forever)
+            thread.start()
+            try:
+                endpoints = server.occupancy_config(
+                    {
+                        "GATEWAY_SLOT_STATUS_ORIGIN": f"http://127.0.0.1:{player.server_port}",
+                        "GATEWAY_SLOT_STATUS_PATH": "/",
+                    },
+                    config,
+                )
+                monitor = server.OccupancyMonitor(
+                    server.SlotRegistry(config), endpoints
+                )
+                monitor.observe("LGplayer01")
+                self.assertEqual(requests, ["/api/sessions"])
+                self.assertIs(monitor.snapshot()[0]["in_use"], False)
+                self.assertTrue(monitor.snapshot()[0]["url"].endswith("/player/"))
+            finally:
+                player.shutdown()
+                thread.join(timeout=5)
+
     def test_fetch_validates_response_and_closes_connection(self):
         for payload, expected in (
             ({"sessions": []}, False),

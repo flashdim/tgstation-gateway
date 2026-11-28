@@ -251,6 +251,9 @@ class LandingPageTest(unittest.TestCase):
         )
         self.assertIn("profiles:\n      - landing\n", service)
         self.assertIn("GATEWAY_SLOT_PATH: ${GATEWAY_SLOT_PATH:-/}", service)
+        self.assertIn(
+            "GATEWAY_SLOT_STATUS_PATH: ${GATEWAY_SLOT_STATUS_PATH:-/}", service
+        )
         self.assertNotIn("volumes:", service)
         self.assertNotIn("slots.js", service)
         self.assertIn('"127.0.0.1:${GATEWAY_LANDING_PORT:-8000}:8000"', service)
