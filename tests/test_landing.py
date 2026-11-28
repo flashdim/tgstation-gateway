@@ -846,7 +846,7 @@ process.stdout.write(JSON.stringify({list, error}));
                 ]
                 self.assertEqual(self.render(slots)["list"]["--columns"], columns)
 
-    def test_slot_links_report_viewer_status_and_add_no_viewer_fragment(self):
+    def test_slot_links_select_shared_view_for_in_use_slots(self):
         result = self.render(
             [
                 {"account": "LGplayer01", "url": "/player/1?x=1", "in_use": False},
@@ -859,7 +859,7 @@ process.stdout.write(JSON.stringify({list, error}));
         )
         first, second = result["list"]["children"]
         self.assertEqual(first["href"], "https://gateway.example/player/1?x=1")
-        self.assertEqual(second["href"], "https://player.example/2?x=1#old")
+        self.assertEqual(second["href"], "https://player.example/2?x=1#shared")
         for card in (first, second):
             self.assertEqual(card["target"], "_blank")
             self.assertEqual(card["rel"], "noopener noreferrer")

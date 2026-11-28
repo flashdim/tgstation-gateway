@@ -131,8 +131,13 @@ an empty list shows **OPEN** (green, Play). Missing configuration, failed querie
 invalid responses, or observations older than 20 seconds show **UNKNOWN**,
 never OPEN. Large deployments or slow/unreachable players can delay updates.
 This reports connected streaming viewers, not authenticated ownership or game
-activity. Watch keeps the same authorized player link; it does not enforce a
-read-only spectator mode.
+activity. Watch adds `#shared` to the player link to select Selkies' viewer mode.
+Play and Open player use the configured link unchanged. Status can lag, and
+`#shared` is not an authorization boundary: anyone authorized for a slot can
+also open its controller. If other viewers keep a disconnected owner's slot
+marked IN USE, the authorized owner can open the configured player URL without
+`#shared` to reconnect; the landing page does not identify or reclaim owners.
+Actual viewer and reconnect behavior still requires deployment verification.
 
 Only the operator configures status origins; they must identify trusted player
 backends reachable from the landing container. No browser-supplied destination,

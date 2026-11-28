@@ -25,7 +25,8 @@
 
       const card = document.createElement("a");
       card.className = "slot";
-      card.href = url.href;
+      const watchUrl = new URL(url.href);
+      watchUrl.hash = "shared";
       card.target = "_blank";
       card.rel = "noopener noreferrer";
 
@@ -45,6 +46,7 @@
       action.className = "slot-action";
       const update = inUse => {
         const known = typeof inUse === "boolean";
+        card.href = inUse === true ? watchUrl.href : url.href;
         status.className = `slot-status ${known ? (inUse ? "in-use" : "open") : "unknown"}`;
         status.textContent = `SLOT [${known ? (inUse ? "IN USE" : "OPEN") : "UNKNOWN"}]`;
         action.textContent = known ? (inUse ? "Watch" : "Play") : "Open player";
