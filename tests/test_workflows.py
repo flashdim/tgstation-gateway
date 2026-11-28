@@ -43,7 +43,13 @@ class WorkflowTest(unittest.TestCase):
 
     def test_ci_unit_tests_and_image_run_independently_after_formatting(self):
         jobs = workflow_jobs("ci.yml")
-        for job in ("unit-tests", "image", "landing-image", "manager-image"):
+        for job in (
+            "unit-tests",
+            "image",
+            "landing-image",
+            "auth-image",
+            "manager-image",
+        ):
             with self.subTest(job=job):
                 self.assertEqual(
                     re.findall(r"^    needs: (.+)$", jobs[job], re.M),
@@ -56,7 +62,13 @@ class WorkflowTest(unittest.TestCase):
 
     def test_ci_change_detection_and_job_gates(self):
         jobs = workflow_jobs("ci.yml")
-        for job in ("unit-tests", "image", "landing-image", "manager-image"):
+        for job in (
+            "unit-tests",
+            "image",
+            "landing-image",
+            "auth-image",
+            "manager-image",
+        ):
             with self.subTest(job=job):
                 self.assertIn("needs.changes.outputs.run-ci == 'true'", jobs[job])
         self.assertIn("needs: unit-tests", jobs["landing-screenshot"])
@@ -246,13 +258,31 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertIn('docker tag tgstation-gateway-landing:ci "$IMAGE"', publish_step)
 
+    def test_ci_builds_smoke_tests_and_publishes_auth_image(self):
+        jobs = workflow_jobs("ci.yml")
+        workflow = jobs["auth-image"]
+        self.assertIn("file: auth/Dockerfile", workflow)
+        self.assertIn("tags: tgstation-gateway-auth:ci", workflow)
+        self.assertIn(
+            "docker run --rm tgstation-gateway-auth:ci issue >/dev/null", workflow
+        )
+        self.assertIn("ghcr.io/${{ github.repository }}-auth:", workflow)
+        self.assertIn('docker tag tgstation-gateway-auth:ci "$IMAGE"', workflow)
+
     def test_release_smoke_tests_landing_image_before_publishing(self):
         jobs = workflow_jobs("publish.yml")
         self.assertEqual(
-            set(jobs), {"unit-tests", "player-image", "landing-image", "manager-image"}
+            set(jobs),
+            {
+                "unit-tests",
+                "player-image",
+                "landing-image",
+                "auth-image",
+                "manager-image",
+            },
         )
         self.assertIn("python3 -m unittest discover -s tests -v", jobs["unit-tests"])
-        for job in ("player-image", "landing-image", "manager-image"):
+        for job in ("player-image", "landing-image", "auth-image", "manager-image"):
             with self.subTest(job=job):
                 self.assertIn(
                     "ref: refs/tags/${{ github.event.release.tag_name }}", jobs[job]
@@ -273,6 +303,22 @@ class WorkflowTest(unittest.TestCase):
         self.assertLess(smoke, login)
         self.assertLess(
             login, workflow.index("docker tag tgstation-gateway-landing:release")
+        )
+
+    def test_release_smoke_tests_auth_image_before_publishing(self):
+        workflow = workflow_jobs("publish.yml")["auth-image"]
+        self.assertIn("images: ghcr.io/${{ github.repository }}-auth", workflow)
+        self.assertIn("tags: tgstation-gateway-auth:release", workflow)
+        self.assertIn("labels: ${{ steps.auth-meta.outputs.labels }}", workflow)
+        self.assertIn("IMAGE_TAGS: ${{ steps.auth-meta.outputs.tags }}", workflow)
+        smoke = workflow.index(
+            "docker run --rm tgstation-gateway-auth:release issue >/dev/null"
+        )
+        login = workflow.index("name: Log in to GHCR")
+        self.assertLess(workflow.index("name: Build release auth image"), smoke)
+        self.assertLess(smoke, login)
+        self.assertLess(
+            login, workflow.index("docker tag tgstation-gateway-auth:release")
         )
 
     def test_manager_image_is_published_and_the_same_image_is_tested(self):

@@ -16,8 +16,7 @@ services:
     build:
       context: ..
       dockerfile: auth/Dockerfile
-    image: ${GATEWAY_AUTH_IMAGE:-tgstation-gateway-auth:local}
-    pull_policy: build
+    image: ${GATEWAY_AUTH_IMAGE:-ghcr.io/flashdim/tgstation-gateway-auth:latest}
     init: true
     restart: unless-stopped
     read_only: true

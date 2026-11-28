@@ -500,7 +500,11 @@ and must not trust forwarded headers from untrusted clients (do not enable
 Do not log request cookies, authorization headers, login bodies or identity
 headers in Traefik or upstream proxies.
 
-Build the auth and manager images locally from the same revision. Set
+The overlay builds the manager locally from this checkout and uses the
+published auth image by default. To use a development or versioned auth image,
+set `GATEWAY_AUTH_IMAGE` to its GHCR tag. To build the auth image locally from
+the checkout instead, set `GATEWAY_AUTH_IMAGE=tgstation-gateway-auth:local`.
+Set
 `GATEWAY_TRAEFIK_NETWORK` to the dedicated network,
 `GATEWAY_AUTH_PROXY_IP` to Traefik's exact address on it, and the other
 variables required by the managed deployment above. Stop the previous manager
@@ -508,7 +512,8 @@ and remove or stop its owned player containers before enabling the overlay, so
 no old unauthenticated routes remain during the transition. Then run:
 
 ```sh
-docker compose -f examples/compose.traefik.yaml -f examples/compose.traefik.auth.yaml build manager auth
+docker compose -f examples/compose.traefik.yaml -f examples/compose.traefik.auth.yaml build manager
+docker compose -f examples/compose.traefik.yaml -f examples/compose.traefik.auth.yaml pull auth
 docker compose -f examples/compose.traefik.yaml -f examples/compose.traefik.auth.yaml up -d
 docker compose -f examples/compose.traefik.yaml -f examples/compose.traefik.auth.yaml run --rm --no-deps auth issue
 ```
