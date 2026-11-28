@@ -28,7 +28,9 @@ class LandingPageTest(unittest.TestCase):
                 }
             )
         )
-        slots = server.render_slots(registry.snapshot())
+        slots = server.render_slots(
+            [{**slot, "in_use": None} for slot in registry.snapshot()]
+        )
         handler = partial(server.LandingHandler, directory=str(LANDING))
         with (
             mock.patch.object(server.LandingHandler, "slot_registry", registry),
@@ -714,6 +716,9 @@ const error = new Element("p");
 const context = {
   URL,
   window: {},
+  fetch: async () => ({ok: true, json: async () => context.window.GATEWAY_SLOTS}),
+  AbortSignal: {timeout: () => ({})},
+  setTimeout: () => {},
   document: {
     baseURI: "https://gateway.example/landing/",
     getElementById: id => id === "slots" ? list : error,
@@ -838,14 +843,14 @@ process.stdout.write(JSON.stringify({list, error}));
                 ]
                 self.assertEqual(self.render(slots)["list"]["--columns"], columns)
 
-    def test_slot_links_report_lifecycle_status_and_add_no_viewer_fragment(self):
+    def test_slot_links_report_viewer_status_and_add_no_viewer_fragment(self):
         result = self.render(
             [
-                {"account": "LGplayer01", "url": "/player/1?x=1", "state": None},
+                {"account": "LGplayer01", "url": "/player/1?x=1", "in_use": False},
                 {
                     "account": "LGplayer02",
                     "url": "https://player.example/2?x=1#old",
-                    "state": "ready",
+                    "in_use": True,
                 },
             ]
         )
@@ -869,8 +874,9 @@ process.stdout.write(JSON.stringify({list, error}));
             )
         self.assertTrue(result["error"]["hidden"])
 
-    def test_all_lifecycle_states_report_the_slot_in_use(self):
+    def test_lifecycle_alone_does_not_claim_viewer_occupancy(self):
         for state in (
+            None,
             "starting",
             "ready",
             "stopping",
@@ -884,14 +890,14 @@ process.stdout.write(JSON.stringify({list, error}));
                 card = result["list"]["children"][0]
                 self.assertEqual(
                     card["children"][1]["children"][0]["textContent"],
-                    "SLOT [IN USE]",
+                    "SLOT [UNKNOWN]",
                 )
                 self.assertEqual(
                     card["children"][1]["children"][0]["className"],
-                    "slot-status in-use",
+                    "slot-status unknown",
                 )
                 self.assertEqual(
-                    card["children"][1]["children"][2]["textContent"], "Watch"
+                    card["children"][1]["children"][2]["textContent"], "Open player"
                 )
                 self.assertEqual(card["href"], "https://gateway.example/player/01/")
                 self.assertEqual(card["tag"], "a")

@@ -89,8 +89,10 @@ def compose_config(env):
     if env.get("GATEWAY_FIXED_LANDING") == "1":
         landing = base["services"]["landing"]
         landing.pop("profiles", None)
-        landing["networks"] = {"landing": None}
-        networks["landing"] = {}
+        landing["networks"] = {network: None for network in networks}
+        landing["environment"]["GATEWAY_SLOT_STATUS_ORIGIN"] = (
+            "http://player{number}:8080"
+        )
         landing["restart"] = "unless-stopped"
         landing_port = int(landing["ports"][0]["published"])
         if first_port <= landing_port < first_port + len(config.slots):

@@ -118,6 +118,21 @@ class FixedSlotsTest(unittest.TestCase):
             self.assertEqual(service["devices"][0]["source"], "/dev/dri")
             self.assertEqual(service["group_add"], ["123"])
 
+    def test_landing_observes_every_slot_without_connecting_players_to_each_other(self):
+        config = fixed_slots.compose_config(self.environment(GATEWAY_FIXED_LANDING="1"))
+        landing = config["services"]["landing"]
+        self.assertEqual(landing["networks"], {"slot_01": None, "slot_02": None})
+        self.assertEqual(
+            landing["environment"]["GATEWAY_SLOT_STATUS_ORIGIN"],
+            "http://player{number}:8080",
+        )
+        for number in (1, 2):
+            self.assertEqual(
+                config["services"][f"player{number:02}"]["networks"],
+                {f"slot_{number:02}": None},
+            )
+        self.assertNotIn("volumes", landing)
+
     def test_generated_compose_config_is_valid(self):
         env = self.environment(GATEWAY_FIXED_LANDING="1")
         result = subprocess.run(
