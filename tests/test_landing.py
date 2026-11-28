@@ -838,7 +838,7 @@ process.stdout.write(JSON.stringify({list, error}));
                 ]
                 self.assertEqual(self.render(slots)["list"]["--columns"], columns)
 
-    def test_links_do_not_claim_lifecycle_status_or_add_viewer_fragment(self):
+    def test_slot_links_report_lifecycle_status_and_add_no_viewer_fragment(self):
         result = self.render(
             [
                 {"account": "LGplayer01", "url": "/player/1?x=1", "state": None},
@@ -856,16 +856,21 @@ process.stdout.write(JSON.stringify({list, error}));
             self.assertEqual(card["target"], "_blank")
             self.assertEqual(card["rel"], "noopener noreferrer")
             self.assertEqual(
-                card["children"][1]["children"][0]["textContent"], "ACCOUNT SLOT"
+                card["children"][1]["children"][0]["textContent"],
+                "SLOT [OPEN]" if card is first else "SLOT [IN USE]",
             )
             self.assertEqual(
-                card["children"][1]["children"][2]["textContent"], "Open player"
+                card["children"][1]["children"][0]["className"],
+                "slot-status open" if card is first else "slot-status in-use",
+            )
+            self.assertEqual(
+                card["children"][1]["children"][2]["textContent"],
+                "Play" if card is first else "Watch",
             )
         self.assertTrue(result["error"]["hidden"])
 
-    def test_lifecycle_states_do_not_change_fixed_links(self):
+    def test_all_lifecycle_states_report_the_slot_in_use(self):
         for state in (
-            None,
             "starting",
             "ready",
             "stopping",
@@ -879,11 +884,24 @@ process.stdout.write(JSON.stringify({list, error}));
                 card = result["list"]["children"][0]
                 self.assertEqual(
                     card["children"][1]["children"][0]["textContent"],
-                    "ACCOUNT SLOT",
+                    "SLOT [IN USE]",
+                )
+                self.assertEqual(
+                    card["children"][1]["children"][0]["className"],
+                    "slot-status in-use",
+                )
+                self.assertEqual(
+                    card["children"][1]["children"][2]["textContent"], "Watch"
                 )
                 self.assertEqual(card["href"], "https://gateway.example/player/01/")
                 self.assertEqual(card["tag"], "a")
                 self.assertTrue(result["error"]["hidden"])
+
+    def test_slot_status_styles_are_bold_green_and_red(self):
+        css = (LANDING / "style.css").read_text()
+        self.assertRegex(css, r"\.slot-status \{[^}]*font-weight: 800;")
+        self.assertIn(".slot-status.open { color: #54ed91; }", css)
+        self.assertIn(".slot-status.in-use { color: #ff5261; }", css)
 
     def test_invalid_configuration_is_not_linked(self):
         result = self.render(

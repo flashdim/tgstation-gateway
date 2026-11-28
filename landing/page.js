@@ -35,14 +35,15 @@
 
       const details = document.createElement("span");
       details.className = "slot-details";
+      const inUse = slot.state != null;
       const status = document.createElement("span");
-      status.className = "slot-status";
-      status.textContent = "ACCOUNT SLOT";
+      status.className = `slot-status ${inUse ? "in-use" : "open"}`;
+      status.textContent = `SLOT [${inUse ? "IN USE" : "OPEN"}]`;
       const account = document.createElement("strong");
       account.textContent = slot.account;
       const action = document.createElement("span");
       action.className = "slot-action";
-      action.textContent = "Open player";
+      action.textContent = inUse ? "Watch" : "Play";
       details.append(status, account, action);
 
       const arrow = document.createElement("span");
