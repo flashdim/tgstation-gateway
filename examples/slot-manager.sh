@@ -113,7 +113,7 @@ selkies_names="$(selkies_env | xargs -0 -r sh -c '
     done
 ' sh)"
 settings="$(
-    printf '%s\n' v7 "$image_id" "$server" "$network" "$wayland" "$profile_hash" "$host" "$entrypoint" "$gpu" "$render_gid" "$selkies_hash" "$auth" |
+    printf '%s\n' v8 "$image_id" "$server" "$network" "$wayland" "$profile_hash" "$host" "$entrypoint" "$gpu" "$render_gid" "$selkies_hash" "$auth" |
         sha256sum | cut -d ' ' -f 1
 )"
 
@@ -278,7 +278,7 @@ reconcile() {
             fi
             docker run -d --name "$name" --platform linux/amd64 --init \
                 --restart unless-stopped --network "$network" \
-                --memory 4g --cpus 2 --pids-limit 2048 --shm-size 2g \
+                --memory 8g --cpus 2 --pids-limit 2048 --shm-size 6g \
                 --security-opt seccomp=/opt/gateway/seccomp.json \
                 --health-cmd "curl -fsS --max-time 2 -o /dev/null http://localhost:8080/LGplayer$slot/api/health" \
                 --health-interval 5s --health-timeout 5s --health-start-period 60s --health-retries 3 \

@@ -433,7 +433,7 @@ jobs:
             for wayland in false true; do
               directory="$RUNNER_TEMP/wine-traces/$profile/wayland-$wayland"
               mkdir -p "$directory"
-              container="$(docker run -d --init --shm-size=2g \
+              container="$(docker run -d --init --shm-size=6g \
                 "${security_args[@]}" \
                 -e SELKIES_WAYLAND="$wayland" tgstation-gateway-player:trace)"
               sleep 30

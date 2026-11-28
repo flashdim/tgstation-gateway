@@ -85,10 +85,10 @@ class FixedSlotsTest(unittest.TestCase):
                     self.assertEqual(
                         service["ports"][0]["published"], str(18079 + number)
                     )
-                    self.assertEqual(service["mem_limit"], "4g")
+                    self.assertEqual(service["mem_limit"], "8g")
                     self.assertEqual(service["cpus"], 2)
                     self.assertEqual(service["pids_limit"], 2048)
-                    self.assertEqual(int(service["shm_size"]), 2 * 1024**3)
+                    self.assertEqual(int(service["shm_size"]), 6 * 1024**3)
 
     def test_invalid_port_or_slot_configuration_fails(self):
         for overrides in (
@@ -435,10 +435,10 @@ class FixedSlotsDockerTest(FixedSlotsTest):
                             text=True,
                         ).stdout
                     )
-                    self.assertEqual(host_config["Memory"], 4 * 1024**3)
+                    self.assertEqual(host_config["Memory"], 8 * 1024**3)
                     self.assertEqual(host_config["NanoCpus"], 2 * 10**9)
                     self.assertEqual(host_config["PidsLimit"], 2048)
-                    self.assertEqual(host_config["ShmSize"], 2 * 1024**3)
+                    self.assertEqual(host_config["ShmSize"], 6 * 1024**3)
                     run(
                         "exec",
                         "-T",
