@@ -3,10 +3,12 @@ import http.client
 import importlib.util
 from pathlib import Path
 import secrets
+import socket
 import sqlite3
 import subprocess
 import sys
 import threading
+import time
 import unittest
 from urllib.parse import urlencode
 
@@ -246,6 +248,119 @@ class AuthTest(unittest.TestCase):
         self.assertEqual(self.post("/_gateway/login", "key=invalid")[0], 429)
         self.assertEqual(self.request("GET", "/_gateway/login")[0], 200)
         self.assertEqual(self.request("GET", "/_gateway/verify")[0], 302)
+
+    def test_handler_limit_and_deadline_release_capacity(self):
+        self.server.handler_slots = threading.BoundedSemaphore(1)
+        self.server.request_deadline = 0.6
+        with socket.create_connection(("127.0.0.1", self.server.server_port)) as slow:
+            slow.settimeout(2)
+            slow.sendall(b"GET /_gateway/login HTTP/1.0\r\nX-Slow: ")
+            limit = time.monotonic() + 2
+            while self.server.handler_slots.acquire(blocking=False):
+                self.server.handler_slots.release()
+                self.assertLess(time.monotonic(), limit)
+                time.sleep(0.01)
+            with socket.create_connection(
+                ("127.0.0.1", self.server.server_port), timeout=2
+            ) as rejected:
+                try:
+                    rejected.sendall(b"GET /_gateway/login HTTP/1.0\r\n\r\n")
+                    self.assertEqual(rejected.recv(1024), b"")
+                except ConnectionResetError:
+                    pass
+            start = time.monotonic()
+            while time.monotonic() - start < 1.5:
+                try:
+                    slow.sendall(b"x")
+                    time.sleep(0.08)
+                    if slow.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT) == b"":
+                        break
+                except BlockingIOError:
+                    continue
+                except (BrokenPipeError, ConnectionResetError):
+                    break
+            else:
+                self.fail("slow headers did not hit the absolute deadline")
+        limit = time.monotonic() + 2
+        while not self.server.handler_slots.acquire(blocking=False):
+            self.assertLess(time.monotonic(), limit)
+            time.sleep(0.01)
+        self.server.handler_slots.release()
+        self.assertEqual(self.request("GET", "/_gateway/verify")[0], 302)
+
+    def test_slow_and_incomplete_post_bodies_do_not_change_sessions(self):
+        _, key = self.store.issue()
+        cookie, _ = self.login(key)
+        self.server.request_deadline = 0.6
+        for path, body in (
+            ("/_gateway/login", urlencode({"key": key}).encode()),
+            ("/_gateway/logout", b""),
+        ):
+            with self.subTest(path=path):
+                with socket.create_connection(
+                    ("127.0.0.1", self.server.server_port), timeout=2
+                ) as slow:
+                    slow.sendall(
+                        (
+                            f"POST {path} HTTP/1.0\r\n"
+                            "X-Forwarded-Proto: https\r\n"
+                            "Origin: https://gateway.example\r\n"
+                            "Content-Type: application/x-www-form-urlencoded\r\n"
+                            f"Cookie: {cookie}\r\n"
+                            f"Content-Length: {len(body) + 1}\r\n\r\n"
+                        ).encode()
+                    )
+                    start = time.monotonic()
+                    for byte in body:
+                        try:
+                            slow.sendall(bytes([byte]))
+                            time.sleep(0.04)
+                        except (BrokenPipeError, ConnectionResetError):
+                            break
+                    slow.settimeout(2)
+                    try:
+                        self.assertEqual(slow.recv(1024), b"")
+                    except ConnectionResetError:
+                        pass
+                    self.assertLess(time.monotonic() - start, 1.5)
+                self.assertEqual(self.verify(cookie)[0], 200)
+                with sqlite3.connect(self.path) as db:
+                    self.assertEqual(
+                        db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 1
+                    )
+
+    def test_incomplete_valid_login_body_is_not_processed(self):
+        _, key = self.store.issue()
+        body = urlencode({"key": key}).encode()
+        with socket.create_connection(("127.0.0.1", self.server.server_port)) as conn:
+            conn.sendall(
+                (
+                    "POST /_gateway/login HTTP/1.0\r\n"
+                    "X-Forwarded-Proto: https\r\n"
+                    "Origin: https://gateway.example\r\n"
+                    "Content-Type: application/x-www-form-urlencoded\r\n"
+                    f"Content-Length: {len(body) + 1}\r\n\r\n"
+                ).encode()
+                + body
+            )
+            conn.shutdown(socket.SHUT_WR)
+            self.assertEqual(conn.recv(1024), b"")
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0
+            )
+
+    def test_verification_remains_available_below_handler_limit(self):
+        self.server.handler_slots = threading.BoundedSemaphore(2)
+        with socket.create_connection(("127.0.0.1", self.server.server_port)) as slow:
+            slow.sendall(
+                b"POST /_gateway/login HTTP/1.0\r\n"
+                b"X-Forwarded-Proto: https\r\n"
+                b"Origin: https://gateway.example\r\n"
+                b"Content-Type: application/x-www-form-urlencoded\r\n"
+                b"Content-Length: 100\r\n\r\nkey="
+            )
+            self.assertEqual(self.request("GET", "/_gateway/verify")[0], 302)
 
     def test_cli_issue_rotate_revoke(self):
         def cli(*args):

@@ -536,10 +536,14 @@ new requests. Sign out at `/_gateway/logout` to invalidate only the current
 browser session. Existing
 streams are not fenced or disconnected by these operations. Login attempts
 are globally rate-limited, so an attacker can temporarily prevent sign-in;
-apply additional operator-managed protections if needed. With the auth service
-unavailable, protected requests fail closed. Verify the login, both landing
-and player routes, WebSocket upgrades, forged identity headers, service failure
-and direct-origin restrictions in the actual deployment before use.
+the auth service also caps concurrent handlers at 32 and closes connections
+after an absolute 10-second request deadline, including headers and body.
+Connections above the limit are closed, so saturation can temporarily deny
+verification as well. Apply additional operator-managed protections if needed.
+With the auth service unavailable, protected requests fail closed. Verify the
+login, both landing and player routes, WebSocket upgrades, forged identity
+headers, service failure and direct-origin restrictions in the actual
+deployment before use.
 
 #### Recovery and operator cleanup
 

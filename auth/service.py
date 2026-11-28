@@ -11,6 +11,7 @@ import ipaddress
 import os
 import re
 import secrets
+import socket
 import sqlite3
 import sys
 import threading
@@ -179,6 +180,8 @@ class Limiter:
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    max_handlers = 32
+    request_deadline = 10
 
     def __init__(self, address, store, public_origin, proxies, limiter=None):
         self.store = store
@@ -187,7 +190,24 @@ class Server(ThreadingHTTPServer):
         if not self.proxies:
             raise ValueError("at least one trusted proxy address is required")
         self.limiter = limiter or Limiter()
+        self.handler_slots = threading.BoundedSemaphore(self.max_handlers)
         super().__init__(address, Handler)
+
+    def process_request(self, request, client_address):
+        if not self.handler_slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.handler_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.handler_slots.release()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -197,6 +217,30 @@ class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
         self.connection.settimeout(10)
+        self.deadline = time.monotonic() + self.server.request_deadline
+        self.deadline_timer = threading.Timer(
+            self.server.request_deadline, self.expire_connection
+        )
+        self.deadline_timer.daemon = True
+        self.deadline_timer.start()
+
+    def expire_connection(self):
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def finish(self):
+        try:
+            super().finish()
+        finally:
+            self.deadline_timer.cancel()
+
+    def handle(self):
+        try:
+            super().handle()
+        except (ConnectionError, TimeoutError):
+            pass
 
     def log_message(self, format, *args):
         pass
@@ -243,6 +287,9 @@ class Handler(BaseHTTPRequestHandler):
             return None
 
     def do_GET(self):
+        if time.monotonic() >= self.deadline:
+            self.close_connection = True
+            return
         if not self.trusted_tls():
             return self.respond(403)
         if self.path == "/_gateway/verify":
@@ -286,6 +333,9 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(404)
 
     def do_POST(self):
+        if time.monotonic() >= self.deadline:
+            self.close_connection = True
+            return
         if not self.trusted_tls():
             return self.respond(403)
         if self.path not in ("/_gateway/login", "/_gateway/logout"):
@@ -305,7 +355,11 @@ class Handler(BaseHTTPRequestHandler):
         ):
             self.close_connection = True
             return self.respond(400)
-        body = self.rfile.read(int(lengths[0]))
+        length = int(lengths[0])
+        body = self.rfile.read(length)
+        if len(body) != length or time.monotonic() >= self.deadline:
+            self.close_connection = True
+            return
         try:
             fields = parse_qs(
                 body.decode("ascii"), strict_parsing=True, max_num_fields=4
