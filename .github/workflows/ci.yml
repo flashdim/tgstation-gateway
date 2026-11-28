@@ -10,26 +10,71 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run-ci: ${{ steps.filter.outputs.run-ci }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect relevant changes
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" != "workflow_dispatch" ] &&
+            [ -n "$BASE_SHA" ] &&
+            git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null &&
+            git diff --quiet --no-renames "$BASE_SHA" HEAD -- \
+              Dockerfile .dockerignore container/ landing/ examples/ tests/ \
+              .pre-commit-config.yaml .github/workflows/ci.yml .github/workflows/publish.yml; then
+            echo "run-ci=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run-ci=true" >> "$GITHUB_OUTPUT"
+          fi
+
   formatting:
+    needs: changes
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Verify change detection
+        env:
+          CHANGE_RESULT: ${{ needs.changes.result }}
+          RUN_CI: ${{ needs.changes.outputs.run-ci }}
+        run: |
+          case "$CHANGE_RESULT:$RUN_CI" in
+            success:true|success:false) ;;
+            *) exit 1 ;;
+          esac
+
       - name: Check out source
+        if: ${{ needs.changes.outputs.run-ci == 'true' }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
       - name: Install pre-commit
+        if: ${{ needs.changes.outputs.run-ci == 'true' }}
         run: |
           python3 -m venv "$RUNNER_TEMP/format-env"
           "$RUNNER_TEMP/format-env/bin/python" -m pip install pre-commit==4.3.0
 
       - name: Check formatting
+        if: ${{ needs.changes.outputs.run-ci == 'true' }}
         run: |
           "$RUNNER_TEMP/format-env/bin/pre-commit" run --all-files --show-diff-on-failure
 
   unit-tests:
-    needs: formatting
+    needs: [formatting, changes]
+    if: ${{ needs.changes.outputs.run-ci == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -41,8 +86,175 @@ jobs:
       - name: Run unit tests
         run: python3 -m unittest discover -s tests -v
 
+      - name: Test fixed account isolation
+        env:
+          GATEWAY_DOCKER_TEST_IMAGE: alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+        run: |
+          docker pull "$GATEWAY_DOCKER_TEST_IMAGE"
+          python3 -m unittest discover -s tests -p test_fixed_slots.py -v
+
+  landing-screenshot:
+    needs: unit-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build landing page for screenshots
+        run: docker build -f landing/Dockerfile -t tgstation-gateway-landing:screenshot .
+
+      - name: Start landing page
+        run: |
+          docker run -d --name landing -p 127.0.0.1:8000:8000 \
+            -e GATEWAY_PLAY_HOST=play.example.test \
+            -e GATEWAY_SLOT_COUNT=5 \
+            -e GATEWAY_SLOT_PATH='/{account}/' \
+            tgstation-gateway-landing:screenshot
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8000/slots.js >/dev/null
+
+      - name: Capture screenshots
+        run: |
+          python3 -m venv "$RUNNER_TEMP/shot-env"
+          "$RUNNER_TEMP/shot-env/bin/pip" install playwright==1.65.2
+          "$RUNNER_TEMP/shot-env/bin/playwright" install --with-deps chromium
+          mkdir -p screenshots
+          "$RUNNER_TEMP/shot-env/bin/python" - <<'EOF'
+          from playwright.sync_api import sync_playwright
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              page = browser.new_page(viewport={"width": 1280, "height": 900})
+              page.goto("http://127.0.0.1:8000/")
+              page.wait_for_selector(".slot")
+              page.screenshot(path="screenshots/landing-desktop.png", full_page=True)
+              browser.close()
+          EOF
+
+      - name: Upload screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: screenshots/landing-desktop.png
+          archive: false
+          if-no-files-found: error
+
+      - name: Stop landing page
+        if: ${{ always() }}
+        run: docker rm -f landing
+
+  landing-image:
+    needs: [formatting, changes]
+    if: ${{ needs.changes.outputs.run-ci == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to GHCR
+        if: >-
+          ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build landing image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: landing/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: tgstation-gateway-landing:ci
+
+      - name: Publish development landing image
+        if: >-
+          ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}-landing:${{ github.event_name == 'pull_request' && format('dev-pr{0}', github.event.pull_request.number) || 'dev' }}
+        run: |
+          docker tag tgstation-gateway-landing:ci "$IMAGE"
+          docker push "$IMAGE"
+
+      - name: Smoke-test landing image
+        run: bash tests/smoke-landing.sh tgstation-gateway-landing:ci
+
+  manager-image:
+    needs: [formatting, changes]
+    if: ${{ needs.changes.outputs.run-ci == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to GHCR
+        if: >-
+          ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build manager image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: examples/manager.Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: tgstation-gateway-manager:ci
+
+      - name: Publish development manager image
+        if: >-
+          ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}-manager:${{ github.event_name == 'pull_request' && format('dev-pr{0}', github.event.pull_request.number) || 'dev' }}
+        run: |
+          docker tag tgstation-gateway-manager:ci "$IMAGE"
+          docker push "$IMAGE"
+
+      - name: Test manager image and Traefik slot routing
+        env:
+          GATEWAY_TEST_MANAGER_IMAGE: tgstation-gateway-manager:ci
+          GATEWAY_TEST_BACKEND_IMAGE: python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
+          GATEWAY_TEST_TRAEFIK_IMAGE: traefik:v3.8.0@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17
+          GATEWAY_TEST_REGISTRY_IMAGE: registry:3@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c
+        run: |
+          docker pull "$GATEWAY_TEST_BACKEND_IMAGE"
+          docker pull "$GATEWAY_TEST_TRAEFIK_IMAGE"
+          docker pull "$GATEWAY_TEST_REGISTRY_IMAGE"
+          python3 -m unittest discover -s tests -p test_slot_router.py -v
+
   image:
-    needs: formatting
+    needs: [formatting, changes]
+    if: ${{ needs.changes.outputs.run-ci == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -120,6 +332,10 @@ jobs:
           docker compose -f examples/compose.yaml config --quiet
           docker compose -f examples/compose.yaml config --format json |
             python3 -c 'import json, sys; assert json.load(sys.stdin)["services"]["player"]["security_opt"] == ["seccomp=./seccomp.json"]'
+          docker compose -f examples/compose.yaml config --format json |
+            python3 -c 'import json, sys; assert "landing" not in json.load(sys.stdin)["services"]'
+          docker compose -f examples/compose.yaml --profile landing config --format json |
+            python3 -c 'import json, sys; ports = json.load(sys.stdin)["services"]["landing"]["ports"]; assert [p["host_ip"] for p in ports] == ["127.0.0.1"]'
           python3 -c 'import json; p=json.load(open("examples/seccomp.json")); assert p["defaultAction"] == "SCMP_ACT_ERRNO" and any(rule["names"] == ["socket"] and rule["action"] == "SCMP_ACT_ALLOW" and rule.get("includes", {}).get("arches") == ["SCMP_ARCH_X86"] for rule in p["syscalls"])'
           DRI_RENDER_GID=123 docker compose -f examples/compose.yaml -f examples/compose.gpu.yaml config --quiet
 

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>LazorGator Party</title>
+    <link rel="stylesheet" href="style.css">
+    <script defer src="slots.js"></script>
+    <script defer src="page.js"></script>
+    <script defer src="status.js"></script>
+    <script defer src="wizard.js"></script>
+    <script defer src="narsie.js"></script>
+  </head>
+  <body>
+    <div class="space" aria-hidden="true"></div>
+    <div class="narsie-anchor">
+      <button class="narsie" type="button" aria-label="Summon a singularity with Nar’sie">
+        <img src="assets/sprites/narsie.gif" width="504" height="532" alt="">
+      </button>
+      <div class="singularity" aria-hidden="true" hidden>
+        <img src="assets/sprites/singularity.gif" alt="">
+      </div>
+    </div>
+    <div class="character-layer">
+      <div class="character clown">
+        <button class="character-button" type="button" aria-label="Clown" data-message="*honk*">
+          <img src="assets/sprites/clown.webp" alt="">
+        </button>
+        <span class="speech-bubble" role="status" hidden></span>
+      </div>
+      <div class="character alien">
+        <button class="character-button" type="button" aria-label="Alien" data-message="*hiss*">
+          <img src="assets/sprites/alien.png" alt="">
+        </button>
+        <span class="speech-bubble" role="status" hidden></span>
+      </div>
+      <div class="character operative">
+        <button class="character-button" type="button" aria-label="Operator" data-message="Guys? Where are you?">
+          <img src="assets/sprites/operative.png" alt="">
+        </button>
+        <span class="speech-bubble" role="status" hidden></span>
+      </div>
+      <div class="character wizard">
+        <button id="wizard-button" class="character-button" type="button" aria-label="Activate wizard" data-message="I CAST REGULAR MISSILE">
+          <img src="assets/sprites/wizard.png" alt="">
+        </button>
+        <span id="wizard-bubble" class="speech-bubble" role="status" hidden></span>
+      </div>
+    </div>
+    <main>
+      <header>
+        <img class="landing-banner" src="assets/banners/alert.svg" alt="LazorGator Party 13">
+        <section class="server-status" aria-label="Game server status">
+          <div class="status-heading">SERVER STATUS <span id="server-online" data-state="unavailable" role="status" aria-live="polite" aria-atomic="true">UNAVAILABLE</span></div>
+          <dl>
+            <div><dt>MAP</dt><dd id="server-map">--</dd></div>
+            <div><dt>ROUND</dt><dd id="server-round">--:--:--</dd></div>
+            <div><dt>PLAYERS / CAP</dt><dd id="server-players">-- / --</dd></div>
+          </dl>
+        </section>
+        <h1>Choose an account</h1>
+        <p>Open your assigned account slot. Access requires authorization.</p>
+      </header>
+      <section aria-label="Player slots">
+        <div id="slots" class="slots"></div>
+        <p id="config-error" class="notice" hidden></p>
+        <noscript><p class="notice">JavaScript is required to display configured slots.</p></noscript>
+      </section>
+    </main>
+    <footer>
+      <p>Slot status reports connected viewers; access is not enforced by this page.</p>
+      <p><a href="assets/ATTRIBUTION.md">Artwork attributions and licenses</a>.</p>
+    </footer>
+  </body>
+</html>

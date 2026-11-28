@@ -1,6 +1,29 @@
 name: tgstation-gateway
 
 services:
+  landing:
+    profiles:
+      - landing
+    image: ${GATEWAY_LANDING_IMAGE:-ghcr.io/flashdim/tgstation-gateway-landing:latest}
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      GATEWAY_PLAY_HOST: ${GATEWAY_PLAY_HOST:-localhost:${GATEWAY_PORT:-8080}}
+      GATEWAY_PLAY_SCHEME: ${GATEWAY_PLAY_SCHEME:-}
+      GATEWAY_SLOT_COUNT: ${GATEWAY_SLOT_COUNT:-1}
+      GATEWAY_ACCOUNT_PREFIX: ${GATEWAY_ACCOUNT_PREFIX:-LGplayer}
+      GATEWAY_SLOT_PATH: ${GATEWAY_SLOT_PATH:-/}
+      GATEWAY_DEPLOYMENT_ID: ${GATEWAY_DEPLOYMENT_ID:-local}
+      GATEWAY_QUERY_HOST: ${GATEWAY_QUERY_HOST:-}
+      GATEWAY_QUERY_PORT: ${GATEWAY_QUERY_PORT:-}
+      GATEWAY_SLOT_STATUS_ORIGIN: ${GATEWAY_SLOT_STATUS_ORIGIN:-http://player:8080}
+      GATEWAY_SLOT_STATUS_PATH: ${GATEWAY_SLOT_STATUS_PATH:-/}
+    ports:
+      - "127.0.0.1:${GATEWAY_LANDING_PORT:-8000}:8000"
   player:
     image: ${GATEWAY_IMAGE:-ghcr.io/flashdim/tgstation-gateway:latest}
     platform: linux/amd64
@@ -10,9 +33,10 @@ services:
       - seccomp=./seccomp.json
     environment:
       BYOND_SERVER: ${BYOND_SERVER:-}
+      BYOND_ACCOUNT: ${BYOND_ACCOUNT:-}
       BYOND_WEBVIEW2_GPU: ${BYOND_WEBVIEW2_GPU:-0}
       SELKIES_WAYLAND: ${SELKIES_WAYLAND:-true}
-      SELKIES_MODE: ${SELKIES_MODE:-webrtc}
+      SELKIES_MODE: ${SELKIES_MODE:-websockets}
       SELKIES_AUTO_GPU: ${SELKIES_AUTO_GPU:-true}
       SELKIES_USE_CPU: ${SELKIES_USE_CPU:-false}
       SELKIES_ENCODER: ${SELKIES_ENCODER:-h264enc}

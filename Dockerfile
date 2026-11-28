@@ -117,8 +117,7 @@ ENV PATH=/opt/wine-proton/bin:${PATH} \
     SELKIES_ENABLE_HTTPS=false \
     SELKIES_ENABLE_BASIC_AUTH=false \
     SELKIES_COMMAND_ENABLED=false \
-    SELKIES_RUN_AFTER_CONNECT=/usr/local/bin/reset-session \
-    SELKIES_MODE=webrtc \
+    SELKIES_MODE=websockets \
     SELKIES_FRAMERATE=60 \
     SELKIES_UI_SIDEBAR_SHOW_SCREEN_SETTINGS=false \
     SELKIES_UI_SIDEBAR_SHOW_AUDIO_SETTINGS=false \
@@ -159,12 +158,18 @@ RUN /usr/local/bin/install-byond
 RUN xvfb-run -a /usr/local/bin/install-graphics
 
 USER root
-RUN install -d -o 1000 -g 1000 /etc/service/byond && \
+RUN install -d -o 1000 -g 1000 /etc/service/byond /etc/service/byond-connect && \
+    install -d -o 1000 -g 1000 /home/ubuntu/.local/share && \
     install -d -o 1000 -g 1000 -m 1777 /tmp/.X11-unix
 COPY --chown=1000:1000 --chmod=755 container/run-client.sh /etc/service/byond/run
+COPY --chown=1000:1000 --chmod=755 container/run-game-connection.sh /etc/service/byond-connect/run
+COPY --chmod=755 container/connect-on-selkies.py /usr/local/bin/connect-on-selkies.py
+COPY --chmod=755 container/byond-game.sh /usr/local/bin/byond-game.sh
+COPY --chmod=755 container/byond-key-check.py /usr/local/bin/byond-key-check.py
 COPY --chmod=755 container/publish-xwayland-env.sh /usr/local/bin/publish-xwayland-env
 COPY --chmod=644 container/byond-xwayland.desktop /etc/xdg/autostart/byond-xwayland.desktop
 COPY --chmod=755 container/configure-plasma.sh /usr/local/bin/configure-plasma
+COPY --chmod=755 container/x11-tray-ready.py /usr/local/bin/x11-tray-ready.py
 COPY --chmod=644 container/plasma-layout.js /usr/local/share/plasma-layout.js
 COPY --chmod=644 container/reset-session.desktop /usr/share/applications/reset-session.desktop
 COPY --chmod=755 container/reset-session.sh /usr/local/bin/reset-session
@@ -178,8 +183,9 @@ RUN set -eu; \
     kwriteconfig6 --file /etc/xdg/kcminputrc --group Mouse --key cursorTheme breeze_cursors; \
     chown root:root /etc/xdg/kdeglobals /etc/xdg/plasmarc /etc/xdg/kcminputrc; \
     chmod 644 /etc/xdg/kdeglobals /etc/xdg/plasmarc /etc/xdg/kcminputrc; \
-    install -d -o root -g root -m 755 /usr/share/tgstation-gateway
-COPY --chmod=644 assets/glory-to-nanotrasen.jpg /usr/share/tgstation-gateway/wallpaper.jpg
+    install -d -o root -g root -m 755 /usr/share/tgstation-gateway/wallpapers
+COPY --chmod=644 landing/assets/wallpapers/ /usr/share/tgstation-gateway/wallpapers/
+COPY --chmod=644 landing/assets/ATTRIBUTION.md /usr/share/tgstation-gateway/wallpaper-attribution.md
 COPY --chmod=755 container/healthcheck.sh /usr/local/bin/healthcheck
 USER 1000
 

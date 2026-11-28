@@ -1,4 +1,11 @@
+import ctypes
+import os
 from pathlib import Path
+import select
+import shutil
+import subprocess
+import tempfile
+import time
 import unittest
 
 
@@ -6,6 +13,156 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DesktopSessionTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("Xvfb"), "Xvfb is unavailable")
+    def test_x11_tray_readiness_requires_a_live_selection_owner(self):
+        read_fd, write_fd = os.pipe()
+        server = subprocess.Popen(
+            ["Xvfb", "-displayfd", str(write_fd), "-screen", "0", "800x600x24"],
+            pass_fds=(write_fd,),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        os.close(write_fd)
+        try:
+            self.assertTrue(
+                select.select([read_fd], [], [], 5)[0], "Xvfb did not start"
+            )
+            display_name = f":{os.read(read_fd, 32).decode().strip()}"
+            env = {**os.environ, "DISPLAY": display_name}
+            env.pop("XAUTHORITY", None)
+            script = ROOT / "container/x11-tray-ready.py"
+
+            def readiness():
+                return subprocess.run(
+                    ["python3", str(script)], env=env, capture_output=True, timeout=5
+                ).returncode
+
+            self.assertNotEqual(readiness(), 0)
+            x11 = ctypes.CDLL("libX11.so.6")
+            x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+            x11.XOpenDisplay.restype = ctypes.c_void_p
+            x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+            x11.XDefaultRootWindow.restype = ctypes.c_ulong
+            x11.XCreateSimpleWindow.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_ulong,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_uint,
+                ctypes.c_uint,
+                ctypes.c_uint,
+                ctypes.c_ulong,
+                ctypes.c_ulong,
+            ]
+            x11.XCreateSimpleWindow.restype = ctypes.c_ulong
+            x11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+            x11.XInternAtom.restype = ctypes.c_ulong
+            x11.XSetSelectionOwner.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_ulong,
+                ctypes.c_ulong,
+                ctypes.c_ulong,
+            ]
+            x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+            display = x11.XOpenDisplay(display_name.encode())
+            self.assertTrue(display)
+            try:
+                root = x11.XDefaultRootWindow(display)
+                window = x11.XCreateSimpleWindow(display, root, 0, 0, 1, 1, 0, 0, 0)
+                atom = x11.XInternAtom(display, b"_NET_SYSTEM_TRAY_S0", 0)
+                x11.XSetSelectionOwner(display, atom, window, 0)
+                x11.XSync(display, 0)
+                self.assertEqual(readiness(), 0)
+            finally:
+                x11.XCloseDisplay(display)
+            self.assertNotEqual(readiness(), 0)
+        finally:
+            os.close(read_fd)
+            server.terminate()
+            server.wait(timeout=5)
+
+    def test_plasma_readiness_marker_requires_stable_session(self):
+        for failure in (False, True):
+            with (
+                self.subTest(failure=failure),
+                tempfile.TemporaryDirectory() as temporary,
+            ):
+                root = Path(temporary)
+                commands = root / "bin"
+                commands.mkdir()
+                for name, body in {
+                    "cat": 'echo "fixture script"',
+                    "sleep": "exec /bin/sleep 0.02",
+                    "qdbus6": (
+                        'case "$3" in\n'
+                        "  org.freedesktop.DBus.GetId) echo bus-id ;;\n"
+                        "  org.freedesktop.DBus.GetNameOwner)\n"
+                        '    if [ "$FAIL_CONFIG" = 1 ]; then echo :1.9; '
+                        'elif [ -f "$NEW_OWNER" ]; then echo :1.10; '
+                        'elif [ ! -f "$SEEN_OWNER" ]; then touch "$SEEN_OWNER"; echo :1.8; '
+                        "else echo :1.9; fi ;;\n"
+                        "  org.kde.PlasmaShell.evaluateScript)\n"
+                        '    echo evaluation >> "$EVAL_LOG"\n'
+                        '    if [ "$FAIL_CONFIG" = 1 ]; then echo waiting; else echo configured; fi ;;\n'
+                        "  *) exit 1 ;;\n"
+                        "esac"
+                    ),
+                }.items():
+                    path = commands / name
+                    path.write_text(f"#!/bin/sh\n{body}\n")
+                    path.chmod(0o755)
+                marker = root / "byond-plasma-ready"
+                marker.write_text("old-bus\n:1.2\n")
+                args = {
+                    "env": {
+                        **os.environ,
+                        "PATH": f"{commands}:{os.environ['PATH']}",
+                        "XDG_RUNTIME_DIR": str(root),
+                        "FAIL_CONFIG": "1" if failure else "0",
+                        "SEEN_OWNER": str(root / "seen-owner"),
+                        "NEW_OWNER": str(root / "new-owner"),
+                        "EVAL_LOG": str(root / "evaluations"),
+                    },
+                    "stdout": subprocess.DEVNULL,
+                    "stderr": subprocess.DEVNULL,
+                }
+
+                process = subprocess.Popen(
+                    ["sh", str(ROOT / "container/configure-plasma.sh")], **args
+                )
+                try:
+
+                    def wait_until(predicate):
+                        deadline = time.monotonic() + 10
+                        while not predicate():
+                            self.assertIsNone(process.poll(), "Plasma monitor exited")
+                            self.assertLess(time.monotonic(), deadline)
+                            time.sleep(0.02)
+
+                    evaluations = root / "evaluations"
+                    if failure:
+                        wait_until(
+                            lambda: (
+                                evaluations.exists()
+                                and evaluations.read_text().count("\n") >= 2
+                            )
+                        )
+                        self.assertEqual(marker.read_text(), "old-bus\n:1.2\n")
+                        continue
+
+                    wait_until(lambda: marker.read_text() == "bus-id\n:1.9\n")
+                    self.assertEqual(marker.read_text(), "bus-id\n:1.9\n")
+                    self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+                    self.assertEqual(evaluations.read_text().count("\n"), 2)
+                    self.assertIsNone(process.poll())
+                    (root / "new-owner").touch()
+                    wait_until(lambda: marker.read_text() == "bus-id\n:1.10\n")
+                    self.assertEqual(evaluations.read_text().count("\n"), 3)
+                finally:
+                    process.terminate()
+                    process.wait(timeout=5)
+
     def test_plasma_task_manager_and_tray_are_configured_at_login(self):
         dockerfile = (ROOT / "Dockerfile").read_text()
         layout = (ROOT / "container/plasma-layout.js").read_text()
@@ -60,7 +217,7 @@ class DesktopSessionTest(unittest.TestCase):
         )
         self.assertIn("Exec=/usr/local/bin/configure-plasma", autostart)
 
-    def test_reset_session_shortcut_stops_wine_and_byond_processes(self):
+    def test_reset_session_shortcut_restarts_supervised_client(self):
         dockerfile = (ROOT / "Dockerfile").read_text()
         desktop = (ROOT / "container/reset-session.desktop").read_text()
         script = (ROOT / "container/reset-session.sh").read_text()
@@ -70,9 +227,37 @@ class DesktopSessionTest(unittest.TestCase):
         )
         self.assertIn("Name=Reset Session", desktop)
         self.assertIn("Exec=/usr/local/bin/reset-session", desktop)
-        self.assertIn("dreamseeker[.]exe|byond[.]exe|wineserver[.]exe", script)
-        self.assertIn("wineserver -k9", script)
-        self.assertIn("wineserver --wait", script)
+        self.assertIn("exec s6-svc -k /etc/service/byond", script)
+        dockerfile = (ROOT / "Dockerfile").read_text()
+        self.assertNotIn("SELKIES_RUN_AFTER_CONNECT=", dockerfile)
+        self.assertNotIn("SELKIES_RUN_AFTER_CONTROLLER_", dockerfile)
+
+    def test_reset_requests_restart_and_propagates_supervisor_failure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            command = root / "s6-svc"
+            command.write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$@" > "$RESET_LOG"\nexit 23\n'
+            )
+            command.chmod(0o755)
+            result = subprocess.run(
+                ["bash", str(ROOT / "container/reset-session.sh")],
+                env={
+                    **os.environ,
+                    "PATH": f"{root}:{os.environ['PATH']}",
+                    "RESET_LOG": str(root / "reset-log"),
+                    "XDG_RUNTIME_DIR": str(root),
+                },
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            self.assertEqual(result.returncode, 23)
+            self.assertFalse((root / "byond-reset-requested").exists())
+            self.assertEqual(
+                (root / "reset-log").read_text().splitlines(),
+                ["-k", "/etc/service/byond"],
+            )
 
     def test_wayland_is_default_and_configurable_in_compose(self):
         dockerfile = (ROOT / "Dockerfile").read_text()
@@ -83,7 +268,7 @@ class DesktopSessionTest(unittest.TestCase):
     def test_compose_sets_selkies_streaming_defaults_and_exposes_overrides(self):
         compose = (ROOT / "examples/compose.yaml").read_text()
         defaults = {
-            "SELKIES_MODE": "webrtc",
+            "SELKIES_MODE": "websockets",
             "SELKIES_AUTO_GPU": "true",
             "SELKIES_USE_CPU": "false",
             "SELKIES_ENCODER": "h264enc",
@@ -117,7 +302,7 @@ class DesktopSessionTest(unittest.TestCase):
     def test_docker_image_sets_selkies_defaults(self):
         dockerfile = (ROOT / "Dockerfile").read_text()
         defaults = {
-            "SELKIES_MODE": "webrtc",
+            "SELKIES_MODE": "websockets",
             "SELKIES_FRAMERATE": "60",
             "SELKIES_UI_SIDEBAR_SHOW_SCREEN_SETTINGS": "false",
             "SELKIES_UI_SIDEBAR_SHOW_AUDIO_SETTINGS": "false",
@@ -141,13 +326,27 @@ class DesktopSessionTest(unittest.TestCase):
                 )
                 self.assertIn(f"{setting}={rendered_default}", dockerfile)
 
-    def test_selkies_runs_reset_session_after_client_connects(self):
+    def test_selkies_uses_stock_presence_without_reset_hook(self):
         dockerfile = (ROOT / "Dockerfile").read_text()
         compose = (ROOT / "examples/compose.yaml").read_text()
         self.assertIn(
-            "SELKIES_RUN_AFTER_CONNECT=/usr/local/bin/reset-session",
+            "container/run-game-connection.sh /etc/service/byond-connect/run",
             dockerfile,
         )
+        self.assertIn(
+            "container/connect-on-selkies.py /usr/local/bin/connect-on-selkies.py",
+            dockerfile,
+        )
+        self.assertIn(
+            "container/byond-key-check.py /usr/local/bin/byond-key-check.py",
+            dockerfile,
+        )
+        self.assertIn(
+            "container/byond-game.sh /usr/local/bin/byond-game.sh", dockerfile
+        )
+        self.assertNotIn("SELKIES_RUN_AFTER_CONNECT", dockerfile)
+        self.assertNotIn("SELKIES_RUN_AFTER_CONTROLLER_", dockerfile)
+        self.assertNotIn("selkies-controller-presence.patch", dockerfile)
         self.assertNotIn("SELKIES_RUN_AFTER_CONNECT", compose)
 
     def test_display_size_is_only_set_by_explicit_compose_overrides(self):
@@ -179,32 +378,62 @@ class DesktopSessionTest(unittest.TestCase):
             "applications:reset-session.desktop",
             'panel.addWidget("org.kde.plasma.systemtray")',
             'panel.addWidget("org.kde.plasma.digitalclock")',
-            "file:///usr/share/tgstation-gateway/wallpaper.jpg",
+            'wallpaperPlugin = "org.kde.slideshow"',
+            '["Wallpaper", "org.kde.slideshow", "General"]',
+            'writeConfig("SlidePaths", "/usr/share/tgstation-gateway/wallpapers")',
+            'writeConfig("FillMode", 6)',
         ):
             with self.subTest(setting=setting):
                 self.assertIn(setting, layout)
         self.assertIn("--key LookAndFeelPackage org.kde.breezedark.desktop", dockerfile)
         self.assertIn("--key ColorScheme BreezeDark", dockerfile)
         self.assertIn(
-            "assets/glory-to-nanotrasen.jpg /usr/share/tgstation-gateway/wallpaper.jpg",
+            "landing/assets/wallpapers/ /usr/share/tgstation-gateway/wallpapers/",
+            dockerfile,
+        )
+        self.assertIn(
+            "landing/assets/ATTRIBUTION.md /usr/share/tgstation-gateway/wallpaper-attribution.md",
             dockerfile,
         )
         self.assertLess(
             dockerfile.index(
-                "install -d -o root -g root -m 755 /usr/share/tgstation-gateway"
+                "install -d -o root -g root -m 755 /usr/share/tgstation-gateway/wallpapers"
             ),
-            dockerfile.index("COPY --chmod=644 assets/glory-to-nanotrasen.jpg"),
+            dockerfile.index("COPY --chmod=644 landing/assets/wallpapers/"),
+        )
+        smoke = (ROOT / "tests/smoke-container.sh").read_text()
+        self.assertIn(
+            "test -r /usr/share/tgstation-gateway/wallpaper-attribution.md", smoke
         )
 
-    def test_glory_to_nanotrasen_asset_and_attribution_are_in_repository(self):
-        asset = ROOT / "assets/glory-to-nanotrasen.jpg"
-        attribution = (ROOT / "assets/ATTRIBUTION.md").read_text()
+    def test_wallpaper_assets_and_attribution_are_in_repository(self):
+        assets = ROOT / "landing/assets"
+        asset = assets / "wallpapers/glory-to-nanotrasen.jpg"
+        logo = assets / "wallpapers/space-station-13-logo.svg"
+        nanotrasen = assets / "wallpapers/nanotrasen-logo.png"
+        paradise = assets / "wallpapers/ss13-paradise-ian-shuttle.png"
+        attribution = (assets / "ATTRIBUTION.md").read_text()
         self.assertTrue(asset.is_file())
         self.assertGreater(asset.stat().st_size, 10_000)
+        self.assertTrue(logo.is_file())
+        self.assertIn("<svg", logo.read_text())
+        self.assertTrue(nanotrasen.is_file())
+        self.assertGreater(nanotrasen.stat().st_size, 1_000)
+        self.assertTrue(paradise.is_file())
+        self.assertGreater(paradise.stat().st_size, 1_000)
         self.assertIn("Glory to Nanotrasen", attribution)
         self.assertIn("partheosis", attribution)
         self.assertIn("CC BY-NC 3.0", attribution)
         self.assertIn("547539107", attribution)
+        self.assertIn("Wirewraith", attribution)
+        self.assertIn("MIT License", attribution)
+        self.assertIn("Copyright (c) 2022 Space Station 13", attribution)
+        self.assertIn("LiamLime", attribution)
+        self.assertIn("Public domain", attribution)
+        self.assertIn("Nanotrasen_Logo.png", attribution)
+        self.assertIn("Wakafanykai123", attribution)
+        self.assertIn("CC BY-SA 4.0", attribution)
+        self.assertIn("SS13-Paradise-IanShuttle.png", attribution)
 
     def test_smoke_tests_expect_configured_panel_hiding_mode(self):
         layout = (ROOT / "container/plasma-default-layout.js").read_text()
@@ -214,6 +443,8 @@ class DesktopSessionTest(unittest.TestCase):
                 smoke = (ROOT / "tests" / script).read_text()
                 self.assertIn("p.hiding", smoke)
                 self.assertIn("center,fit,dodgewindows,opaque,false,64", smoke)
+                self.assertIn('readConfig("FillMode", -1)', smoke)
+                self.assertIn('wallpaperPlugin !== "org.kde.slideshow"', smoke)
 
 
 if __name__ == "__main__":

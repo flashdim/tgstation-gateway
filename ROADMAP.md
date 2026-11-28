@@ -2,11 +2,22 @@
 
 ## Goal and boundaries
 
-Enable players to use the standard Windows BYOND client in a browser to play
-one operator-configured tgstation server. The first multi-player deployment
-targets one Docker host: a session manager creates a disposable player
-container on demand for each player. Keep the game server and
-tgstation-server separate; neither is managed by this project.
+The long-term goal is to enable players to use the standard Windows BYOND client
+in a browser to play one operator-configured tgstation server. The first
+multi-player deployment targets one Docker host, with a fixed number of
+always-running player containers permanently assigned to accounts. Keep the
+game server and tgstation-server separate; neither is managed by this project.
+
+The current repository provides a single-player BYOND image, an optional
+landing-page prototype with validated slot configuration, a Compose generator
+for fixed account containers, an optional two-account nginx boundary example,
+and a fixed-slot manager with direct Traefik routes. The manager starts persistent
+players but does not assign or authorize users. Landing now polls configured
+private Selkies endpoints for viewer occupancy, with unknown status on failed
+or stale observations; this is fixture-tested, not verified in a real deployment.
+Landing links do not establish authenticated ownership or report container health. Routing and lifecycle
+fixtures use mock backends; a complete authenticated gameplay session and the
+operator's actual deployment remain unverified.
 
 This is a private, self-hosted solution. Access control and connection security
 are the operator's responsibility outside the project. The gateway must still
@@ -101,7 +112,17 @@ corrected-DPI goal in their setup. If the first instance does not close within
 15 seconds, the launcher stops BYOND and the session's Wine server before
 relaunching; it does not start a second client if Wine shutdown cannot be
 confirmed. This confirms the reported DPI behavior for that setup, not general
-gameplay or rendering compatibility.
+gameplay or rendering compatibility. The current launcher instead starts the
+BYOND pager without a server URL, enables hardware graphics, and disables guest
+login. A separate connector starts Dream Seeker only with a connected viewer and
+a matching saved key; that path and its DPI behavior remain unverified.
+
+Blank BYOND panels (issue #89) were reproduced with the published image in X11
+mode against a local test world, not tgstation: when Dream Seeker started
+before the pager's shared WebView2 instance had a renderer, its browser panes
+stayed blank in every trial. Waiting for that renderer before marking the pager
+ready rendered them in each trial. This timing fix is unverified with
+tgstation, Wayland mode, login, and pager panes.
 
 **Exit:** a clean build starts the streaming service and BYOND process, with
 build, configuration and limitations documented. The smoke test does not
@@ -110,7 +131,7 @@ demonstrate interactive play or the release publish.
 ## 2. Verify real gameplay
 
 Prove that the image is usable against an actual tgstation server before
-building session orchestration around it.
+deploying multiple fixed account containers around it.
 
 - Manually verify browser connection, BYOND login and joining a test server.
 - Reproduce and diagnose the reported black game scene with solid-color tiles;
@@ -128,30 +149,23 @@ building session orchestration around it.
 session, including any unresolved compatibility, performance or identity
 limitations. Define deployment budgets from those measurements.
 
-## 3. Single-host session lifecycle
+## 3. Fixed single-host account slots
 
-Introduce a lightweight manager that runs on one Docker host and keeps the
-player image independently usable. A request starts a separate container for
-one player and targets the operator-configured server; it must not allow
-arbitrary player-selected server destinations.
+Run one persistent container per configured account, independent of browser
+connections. Use stock Selkies disconnect behavior and keep the player image
+independently usable.
 
-- Define the session API and configuration, including startup, readiness,
-  failure, explicit termination, idle expiration and reconnect behavior.
-- Route browser traffic, including streaming connections, to the correct
-  session. Define how the external access-control boundary supplies or
-  verifies session ownership before routing; untrusted client headers or
-  guessed session identifiers must not grant access.
-- Enforce session capacity and per-container resource limits. Handle concurrent
-  requests, startup failures and timeouts with explicit errors.
-- Reconcile managed containers after manager restart and clean up expired,
-  failed and orphaned sessions without affecting unrelated containers.
-- Keep the Docker API private to the manager, never exposed to players. Treat
-  access to the Docker daemon as privileged and document that trust boundary.
+- Provision the configured count, isolated data and per-account credentials;
+  document resource limits, restart behavior and operator cleanup.
+- Route browser traffic to the corresponding account. Verify ownership at the
+  external access-control boundary before routing; an account name or path
+  alone must not grant access.
+- Test failures, container recreation and host restart without affecting
+  unrelated containers or exposing Docker to players.
 
-**Exit:** integration tests demonstrate two isolated sessions, correct
-routing and ownership enforcement, capacity handling, cleanup and recovery;
-an operator can configure and run the manager on one host. External access
-controls remain required.
+**Exit:** integration tests demonstrate two isolated fixed slots, correct
+routing and ownership enforcement, failure recovery and safe data handling.
+External access controls remain required.
 
 ## 4. Private deployment readiness
 
@@ -161,7 +175,7 @@ public or multi-host infrastructure.
 - Validate multiple real clients, including simultaneous logins and gameplay,
   against the configured server. Resolve or clearly document shared-IP and
   computer-ID limitations without bypassing server bans.
-- Test resource exhaustion, disconnects, container crashes, host/manager
+- Test resource exhaustion, disconnects, container crashes, host
   restarts and cleanup of session data. Verify credentials and player data do
   not leak between sessions or into logs, images or caches.
 - Document installation, upgrades, capacity planning, troubleshooting,
