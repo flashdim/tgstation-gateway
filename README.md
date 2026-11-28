@@ -252,8 +252,9 @@ Containers use Docker's `unless-stopped` restart policy. Docker restarts an
 exited container and, when the daemon starts, restarts containers that were not
 manually stopped. A manual stop persists across daemon restarts; an unhealthy
 but running container is not restarted by this policy. Removing a container
-externally also requires another `up`. The example sets 4 GiB memory, two CPUs,
-2048 PIDs (Dream Seeker with WebView2 exhausted 512 and crashed) and 2 GiB shared memory per player; these are not measured recommendations. Monitor
+externally also requires another `up`. The example sets an 8 GiB memory limit,
+two CPUs, 2048 PIDs (Dream Seeker with WebView2 exhausted 512 and crashed)
+and a 6 GiB shared-memory limit per player; these are not measured recommendations. Monitor
 startup and health and ensure sufficient host resources and Docker bridge address
 pools for all slots. `docker compose -f
 /tmp/gateway-compose.json down` stops the deployment but retains the named
@@ -372,8 +373,9 @@ the progress record. Volumes left behind by missing containers are reused
 after checking their ownership labels. Unowned containers and volumes are
 rejected, not deleted. Subsequent reconciliation passes only start stopped
 players or recreate missing or changed ones, also retaining their volumes.
-Managed players use WebSocket mode, the project's seccomp profile, and fixed
-resource limits by default. The manager forwards its `SELKIES_` environment
+Managed players use WebSocket mode, the project's seccomp profile, and the same
+8 GiB memory and 6 GiB shared-memory limits as the fixed-slot example. The
+manager forwards its `SELKIES_` environment
 variables to every player; the Compose example supplies the same defaults as
 the standalone player. Set these in the shell or Compose `.env` file and rerun
 `docker compose -f examples/compose.traefik.yaml up -d` to apply changes;
@@ -840,6 +842,41 @@ to retain saved logins across container recreation while using the new image's
 Wine prefix. An existing full-prefix volume requires a separate backup and
 migration of that directory. The player healthcheck requires the pager and Selkies, not Dream
 Seeker, so waiting for a viewer or saved login does not make the desktop unhealthy.
+
+### Diagnosing disconnects and chat storage
+
+The standalone Compose player and the fixed-slot examples allow up to 6 GiB
+in `/dev/shm` per player as an experimental starting point. Shared memory is
+charged against the container's total memory limit: the fixed-slot and managed
+examples allow 8 GiB total, not 8 GiB plus 6 GiB. These ceilings are not
+reservations or measured requirements, and increasing them has not been shown
+to fix disconnects. Ensure the host has enough memory for all active players;
+adjust the example limits to suit measured use.
+
+During a reproduction, identify the affected player container and compare
+`docker exec <player> df -h /dev/shm`, `docker stats <player>`, and
+`docker inspect -f '{{.State.OOMKilled}} {{.State.ExitCode}}' <player>`
+with the time of the failure. A full `/dev/shm` or an OOM kill is useful
+evidence; neither is implied by a handshake error. Inspect container and game
+server logs, server availability, DNS and network reachability separately.
+Logs and diagnostics can contain player information; handle them as sensitive.
+
+The reported `byond-client-storage/iframe.html` error concerns a remote chat
+storage resource loaded by the game UI; this gateway does not supply or select
+that URL. Check DNS, HTTPS reachability and certificate trust from the player
+environment, then verify the resource in the actual BYOND WebView: a successful
+`curl` alone does not establish that the iframe or its storage works. Compare
+the timing of chat errors with server-side disconnect logs; the reports do not
+establish that one causes the other. Hosting a replacement requires an
+operator-controlled game UI that can be configured to use it, compatible
+origin/storage behavior, and appropriate upstream licensing and security
+review. This project does not rewrite the URL or intercept TLS.
+
+Retest login, joining, chat, disconnect and reconnect against the actual game
+server while recording resource usage and failures. The new limits, startup
+smoke tests and process health checks do not prove interactive play or resolve
+the reported issue; the root cause and chat storage compatibility remain
+unverified.
 
 ## Customize the session
 

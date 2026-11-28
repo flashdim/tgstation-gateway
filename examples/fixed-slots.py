@@ -54,7 +54,7 @@ def compose_config(env):
     player = base["services"]["player"]
     player["security_opt"] = [f"seccomp={ROOT / 'examples/seccomp.json'}"]
     player["restart"] = "unless-stopped"
-    player["mem_limit"] = "4g"
+    player["mem_limit"] = "8g"
     player["cpus"] = 2
     player["pids_limit"] = 2048
     services = {}

@@ -28,7 +28,7 @@ services:
     image: ${GATEWAY_IMAGE:-ghcr.io/flashdim/tgstation-gateway:latest}
     platform: linux/amd64
     init: true
-    shm_size: 2gb
+    shm_size: 6gb
     security_opt:
       - seccomp=./seccomp.json
     environment:

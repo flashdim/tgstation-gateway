@@ -265,6 +265,8 @@ class ComposeTest(unittest.TestCase):
                 return args, settings
 
             args, settings = run()
+            self.assertEqual(args[args.index("--memory") + 1], "8g")
+            self.assertEqual(args[args.index("--shm-size") + 1], "6g")
             self.assertEqual(
                 (root / "value").read_text(),
                 "value with spaces\nSELKIES_FAKE=injected\n",
