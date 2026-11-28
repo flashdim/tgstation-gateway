@@ -8,7 +8,7 @@
   <a href="https://www.docker.com/"><img src="https://img.shields.io/badge/Docker-2496ED?style=flat-square&amp;logo=docker&amp;logoColor=white" alt="Docker"></a>
   <a href="https://github.com/selkies-project/selkies"><img src="landing/assets/selkies-logo.png" alt="Selkies" height="24"></a>
   <a href="https://www.byond.com/"><img src="landing/assets/byond-logo.png" alt="BYOND" height="24"></a>
-  <a href="https://github.com/Kron4ek/Wine-Builds"><img src="https://img.shields.io/badge/Proton%20Wine-10.0--4-722F37?style=flat-square&amp;logo=wine&amp;logoColor=white" alt="Proton Wine 10.0-4"></a>
+  <a href="https://github.com/Kron4ek/Wine-Builds"><img src="https://img.shields.io/badge/Proton%20Wine-11.0--2-722F37?style=flat-square&amp;logo=wine&amp;logoColor=white" alt="Proton Wine 11.0-2"></a>
 </p>
 
 The repository currently provides an experimental single-player BYOND image, an optional landing-page prototype and a fixed-slot manager. The player streams the screen and audio; it does not host a game server or dynamically assign browser sessions, and a complete authenticated gameplay session has not been verified.
@@ -25,12 +25,12 @@ flowchart LR
     subgraph Players["Player containers (one per slot)"]
         subgraph Player1["Player container: slot 1"]
             Selkies1["Selkies streaming<br/>(video, audio, input)"] --> Desktop1["KDE Plasma<br/>(KWin, Wayland or X11)"]
-            Desktop1 --> Wine1["Proton Wine 10.0-4<br/>+ DXVK"]
+            Desktop1 --> Wine1["Proton Wine 11.0-2<br/>+ DXVK"]
             Wine1 --> Client1["BYOND client<br/>(Dream Seeker)"]
         end
         subgraph PlayerN["Player container: slot N"]
             SelkiesN["Selkies streaming<br/>(video, audio, input)"] --> DesktopN["KDE Plasma<br/>(KWin, Wayland or X11)"]
-            DesktopN --> WineN["Proton Wine 10.0-4<br/>+ DXVK"]
+            DesktopN --> WineN["Proton Wine 11.0-2<br/>+ DXVK"]
             WineN --> ClientN["BYOND client<br/>(Dream Seeker)"]
         end
     end
@@ -886,7 +886,18 @@ preserve its Wayland compositor; dependent packages may also be kept back.
 Update the pinned base image to refresh them.
 The unused Steam apt sources are removed with the Steam launcher.
 
-The image uses checksum-pinned standalone Proton Wine 10.0-4 as its active
+The package layer upgrades available OS packages, removes selected applications
+and unneeded dependencies, and installs the pinned Wine packages. The upgrade
+fails if it would need to remove packages; the Wine pins must remain available
+in the Ubuntu repositories. Package versions depend on repository state at
+build time. Use `--no-cache` when rebuilding to refresh the package layer;
+Docker may otherwise reuse an older layer.
+The Selkies-patched KWin packages are held at the base image's versions to
+preserve its Wayland compositor; dependent packages may also be kept back.
+Update the pinned base image to refresh them.
+The unused Steam apt sources are removed with the Steam launcher.
+
+The image uses checksum-pinned standalone Proton Wine 11.0-2 as its active
 runtime. Ubuntu Wine 10 packages supply runtime dependencies; Wine's executable
 comes from the Proton archive. Graphics setup runs BYOND's bundled DirectX
 installer and verifies its `d3dx9_43.dll` against the bundled CAB. Graphics
