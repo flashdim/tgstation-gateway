@@ -56,7 +56,7 @@ func TestPendingStreamCancelledByGrant(t *testing.T) {
 	connected := make(chan struct{})
 	closed := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		conn, err := (&websocket.Upgrader{CheckOrigin: testSelkiesOrigin}).Upgrade(w, r, nil)
 		if err != nil {
 			return
 		}
@@ -115,7 +115,7 @@ func TestPendingStreamCancelledByRequest(t *testing.T) {
 	connected := make(chan struct{})
 	closed := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		conn, err := (&websocket.Upgrader{CheckOrigin: testSelkiesOrigin}).Upgrade(w, r, nil)
 		if err != nil {
 			return
 		}
@@ -169,7 +169,7 @@ func TestPendingStreamVerdictTimesOut(t *testing.T) {
 	}
 	closed := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		conn, err := (&websocket.Upgrader{CheckOrigin: testSelkiesOrigin}).Upgrade(w, r, nil)
 		if err != nil {
 			return
 		}

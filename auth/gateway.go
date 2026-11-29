@@ -647,7 +647,9 @@ func (g *gateway) finishRevocationsLocked(slot *playerSlot) {
 	for token := range original {
 		if _, unconfirmed := pending[token]; !unconfirmed {
 			delete(slot.pendingTokens, token)
-slot.fenceMu.Unlock()
+		}
+	}
+	slot.fenceMu.Unlock()
 	if !confirmed {
 		_ = g.fenceLocked(slot)
 	}
@@ -1018,7 +1020,7 @@ func (g *gateway) stream(w http.ResponseWriter, r *http.Request, slot *playerSlo
 	defer cancel()
 	stopGrant := context.AfterFunc(grant.ctx, cancel)
 	defer stopGrant()
-headers := http.Header{"Origin": []string{g.config.origin}}
+	headers := http.Header{"Origin": []string{g.config.origin}}
 	upstream, response, err := dialer.DialContext(ctx, target.String(), headers)
 	if err != nil {
 		if response != nil && response.Body != nil {

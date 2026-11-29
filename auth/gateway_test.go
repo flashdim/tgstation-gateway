@@ -29,6 +29,10 @@ type fakeSelkies struct {
 	failTokenProvision bool
 }
 
+func testSelkiesOrigin(r *http.Request) bool {
+	return r.Header.Get("Origin") == "https://gateway.test"
+}
+
 func newFakeSelkies(secret []byte, deployment string) *fakeSelkies {
 	return &fakeSelkies{
 		secret: secret, deploy: deployment,
@@ -100,7 +104,7 @@ func (f *fakeSelkies) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid token", http.StatusUnauthorized)
 			return
 		}
-		upgrader := websocket.Upgrader{Subprotocols: []string{"selkies"}}
+		upgrader := websocket.Upgrader{Subprotocols: []string{"selkies"}, CheckOrigin: testSelkiesOrigin}
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return
