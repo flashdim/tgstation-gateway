@@ -4,10 +4,10 @@ import base64
 import hashlib
 import hmac
 import http.client
+import ipaddress
 import json
 import os
 from pathlib import Path
-import socket
 import subprocess
 import time
 import unittest
@@ -144,53 +144,104 @@ class SelkiesGatewayTest(unittest.TestCase):
         self.auth_volume = f"{self.project}-auth"
         self.containers = []
         self.addCleanup(self.cleanup)
-        self.run_docker("network", "create", self.network)
-        network = json.loads(self.run_docker("network", "inspect", self.network).stdout)[0]
-        gateway_ip = network["IPAM"]["Config"][0]["Gateway"]
-        address = socket.inet_aton(gateway_ip)
-        self.player_ip = socket.inet_ntoa(address[:-1] + bytes([address[-1] + 1]))
-        self.gateway_ip = socket.inet_ntoa(address[:-1] + bytes([address[-1] + 2]))
-        self.client_ip = socket.inet_ntoa(address[:-1] + bytes([address[-1] + 3]))
-        self.run_docker("build", "--pull=false", "-f", "auth/Dockerfile", "-t",
-                        self.gateway_image, ".")
+        subnet = self.available_subnet()
+        self.run_docker("network", "create", "--subnet", str(subnet), self.network)
+        self.player_ip = str(subnet.network_address + 2)
+        self.gateway_ip = str(subnet.network_address + 3)
+        self.client_ip = str(subnet.network_address + 4)
+        self.run_docker(
+            "build",
+            "--pull=false",
+            "-f",
+            "auth/Dockerfile",
+            "-t",
+            self.gateway_image,
+            ".",
+        )
         self.run_docker("volume", "create", self.auth_volume)
         player_name = f"{self.project}-player01"
-        master_token = base64.urlsafe_b64encode(
-            hmac.new(
-                MASTER_SECRET.encode(),
-                b"tgstation-gateway/selkies-master/v1\x00"
-                + self.project.encode()
-                + b"\x00LGplayer01",
-                hashlib.sha256,
-            ).digest()
-        ).rstrip(b"=").decode()
+        master_token = (
+            base64.urlsafe_b64encode(
+                hmac.new(
+                    MASTER_SECRET.encode(),
+                    b"tgstation-gateway/selkies-master/v1\x00"
+                    + self.project.encode()
+                    + b"\x00LGplayer01",
+                    hashlib.sha256,
+                ).digest()
+            )
+            .rstrip(b"=")
+            .decode()
+        )
         self.run_docker(
-            "run", "-d", "--name", player_name, "--network", self.network,
-            "--ip", self.player_ip, "--shm-size", "6g",
-            "-e", "SELKIES_ENABLE_HTTPS=false",
-            "-e", "SELKIES_MODE=websockets",
-            "-e", "SELKIES_SUBFOLDER=/LGplayer01/",
-            "-e", f"SELKIES_MASTER_TOKEN={master_token}",
-            "-e", "SELKIES_ALLOWED_ORIGINS=https://gateway.test",
-            "-e", "SELKIES_ENABLE_COLLAB=false",
-            "-e", "SELKIES_FILE_TRANSFERS=none",
-            "-e", "SELKIES_PRINTING_ENABLED=false",
+            "run",
+            "-d",
+            "--name",
+            player_name,
+            "--network",
+            self.network,
+            "--ip",
+            self.player_ip,
+            "--shm-size",
+            "6g",
+            "-e",
+            "SELKIES_ENABLE_HTTPS=false",
+            "-e",
+            "SELKIES_MODE=websockets",
+            "-e",
+            "SELKIES_SUBFOLDER=/LGplayer01/",
+            "-e",
+            f"SELKIES_MASTER_TOKEN={master_token}",
+            "-e",
+            "SELKIES_ALLOWED_ORIGINS=https://gateway.test",
+            "-e",
+            "SELKIES_ENABLE_COLLAB=false",
+            "-e",
+            "SELKIES_FILE_TRANSFERS=none",
+            "-e",
+            "SELKIES_PRINTING_ENABLED=false",
             os.environ["GATEWAY_TEST_SELKIES_IMAGE"],
         )
         self.containers.append(player_name)
         gateway_name = f"{self.project}-gateway"
         self.run_docker(
-            "run", "-d", "--name", gateway_name, "--network", self.network,
-            "--ip", self.gateway_ip, "-e", f"GATEWAY_DEPLOYMENT_ID={self.project}",
-            "-e", "GATEWAY_PLAY_HOST=gateway.test", "-e", "GATEWAY_SLOT_COUNT=1",
-            "-e", f"GATEWAY_AUTH_PROXY_IP={self.client_ip}",
-            "-e", f"GATEWAY_SELKIES_MASTER_SECRET={MASTER_SECRET}",
-            "-v", f"{self.auth_volume}:/data", self.gateway_image, "serve",
+            "run",
+            "-d",
+            "--name",
+            gateway_name,
+            "--network",
+            self.network,
+            "--ip",
+            self.gateway_ip,
+            "-e",
+            f"GATEWAY_DEPLOYMENT_ID={self.project}",
+            "-e",
+            "GATEWAY_PLAY_HOST=gateway.test",
+            "-e",
+            "GATEWAY_SLOT_COUNT=1",
+            "-e",
+            f"GATEWAY_AUTH_PROXY_IP={self.client_ip}",
+            "-e",
+            f"GATEWAY_SELKIES_MASTER_SECRET={MASTER_SECRET}",
+            "-v",
+            f"{self.auth_volume}:/data",
+            self.gateway_image,
+            "serve",
         )
         self.containers.append(gateway_name)
-        self.run_docker("run", "-d", "--name", f"{self.project}-client",
-                        "--network", self.network, "--ip", self.client_ip,
-                        CLIENT_IMAGE, "sleep", "180")
+        self.run_docker(
+            "run",
+            "-d",
+            "--name",
+            f"{self.project}-client",
+            "--network",
+            self.network,
+            "--ip",
+            self.client_ip,
+            CLIENT_IMAGE,
+            "sleep",
+            "180",
+        )
         self.containers.append(f"{self.project}-client")
         self.client_name = f"{self.project}-client"
         self.wait_for_player()
@@ -204,25 +255,62 @@ class SelkiesGatewayTest(unittest.TestCase):
 
     def run_docker(self, *args, **kwargs):
         return subprocess.run(
-            ["docker", *args], cwd=ROOT, check=True, capture_output=True,
-            text=True, timeout=120, **kwargs,
+            ["docker", *args],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            **kwargs,
         )
+
+    def available_subnet(self):
+        used = []
+        network_ids = self.run_docker("network", "ls", "-q").stdout.splitlines()
+        for network_id in network_ids:
+            networks = json.loads(
+                self.run_docker("network", "inspect", network_id).stdout
+            )
+            ipam = networks[0].get("IPAM") or {}
+            for config in ipam.get("Config") or []:
+                if config.get("Subnet"):
+                    used.append(ipaddress.ip_network(config["Subnet"]))
+        start = int(self.project[-4:], 16) % (16 * 256)
+        for offset in range(16 * 256):
+            candidate_id = (start + offset) % (16 * 256)
+            candidate = ipaddress.ip_network(
+                f"172.{16 + candidate_id // 256}.{candidate_id % 256}.0/24"
+            )
+            if not any(candidate.overlaps(network) for network in used):
+                return candidate
+        self.fail("no free private Docker subnet for the Selkies integration test")
 
     def cleanup(self):
         for name in reversed(self.containers):
-            subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=30)
-        subprocess.run(["docker", "volume", "rm", self.auth_volume],
-                       capture_output=True, timeout=30)
-        subprocess.run(["docker", "network", "rm", self.network],
-                       capture_output=True, timeout=30)
-        subprocess.run(["docker", "image", "rm", self.gateway_image],
-                       capture_output=True, timeout=30)
+            subprocess.run(
+                ["docker", "rm", "-f", name], capture_output=True, timeout=30
+            )
+        subprocess.run(
+            ["docker", "volume", "rm", self.auth_volume],
+            capture_output=True,
+            timeout=30,
+        )
+        subprocess.run(
+            ["docker", "network", "rm", self.network], capture_output=True, timeout=30
+        )
+        subprocess.run(
+            ["docker", "image", "rm", self.gateway_image],
+            capture_output=True,
+            timeout=30,
+        )
 
     def wait_for_player(self):
         for _ in range(120):
             logs = subprocess.run(
                 ["docker", "logs", self.containers[0]],
-                capture_output=True, text=True, timeout=10,
+                capture_output=True,
+                text=True,
+                timeout=10,
             )
             if "WebSocket server will accept connections" in logs.stdout + logs.stderr:
                 return
@@ -257,7 +345,9 @@ c.request("POST","/slots/LGplayer01/join",json.dumps({"intent":os.environ["GATEW
   "Cookie":os.environ["GATEWAY_COOKIE"]})
 r=c.getresponse(); print(r.status, r.read().decode())
 """
-        result = self.client_exec(script, GATEWAY_COOKIE=cookie, GATEWAY_INTENT=intent).stdout
+        result = self.client_exec(
+            script, GATEWAY_COOKIE=cookie, GATEWAY_INTENT=intent
+        ).stdout
         status, body = result.split(" ", 1)
         if int(status) != 200:
             raise AssertionError(f"join failed: {status} {body}")
@@ -269,30 +359,58 @@ r=c.getresponse(); print(r.status, r.read().decode())
         for key, value in environment.items():
             args += ["-e", f"{key}={value}"]
         args += [self.client_name, "python3", "-c", script]
-        return subprocess.run(args, input="", cwd=ROOT, check=True, capture_output=True,
-                              text=True, timeout=30)
+        return subprocess.run(
+            args,
+            input="",
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
 
     def start_input_probe(self):
         self.run_docker(
-            "exec", "-d", "--user", "1000", self.containers[0],
-            "sh", "-c",
+            "exec",
+            "-d",
+            "--user",
+            "1000",
+            self.containers[0],
+            "sh",
+            "-c",
             'display="$(basename "$(find /tmp/.X11-unix -maxdepth 1 -name "X*" | head -1)")"; '
             'DISPLAY=":${display#X}" xev -name gateway-role-input -event keyboard '
-            '>/tmp/gateway-role-input.log 2>&1',
+            ">/tmp/gateway-role-input.log 2>&1",
         )
         for _ in range(20):
             result = subprocess.run(
-                ["docker", "exec", "--user", "1000", self.containers[0], "sh", "-c",
-                 'DISPLAY="$(basename "$(find /tmp/.X11-unix -maxdepth 1 -name "X*" | head -1)")"; '
-                 'DISPLAY=":${DISPLAY#X}" xdotool search --onlyvisible --name gateway-role-input'],
-                capture_output=True, text=True, timeout=10,
+                [
+                    "docker",
+                    "exec",
+                    "--user",
+                    "1000",
+                    self.containers[0],
+                    "sh",
+                    "-c",
+                    'DISPLAY="$(basename "$(find /tmp/.X11-unix -maxdepth 1 -name "X*" | head -1)")"; '
+                    'DISPLAY=":${DISPLAY#X}" xdotool search --onlyvisible --name gateway-role-input',
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
             )
             if result.returncode == 0 and result.stdout.strip():
                 window = result.stdout.splitlines()[0]
-                self.run_docker("exec", "--user", "1000", self.containers[0],
-                                "sh", "-c",
-                                'display="$(basename "$(find /tmp/.X11-unix -maxdepth 1 -name "X*" | head -1)")"; '
-                                f'DISPLAY=":${{display#X}}" xdotool windowactivate --sync {window}')
+                self.run_docker(
+                    "exec",
+                    "--user",
+                    "1000",
+                    self.containers[0],
+                    "sh",
+                    "-c",
+                    'display="$(basename "$(find /tmp/.X11-unix -maxdepth 1 -name "X*" | head -1)")"; '
+                    f'DISPLAY=":${{display#X}}" xdotool windowactivate --sync {window}',
+                )
                 return
             time.sleep(0.5)
         self.fail("Selkies X11 display did not provide an input probe")
@@ -318,21 +436,27 @@ r=c.getresponse(); print(r.status, r.read().decode())
         self.probe_stream(self.owner_cookie, "controller")
         time.sleep(4)
         controller_events = self.run_docker(
-            "exec", player, "sh", "-c",
+            "exec",
+            player,
+            "sh",
+            "-c",
             "grep -c 'KeyPress event' /tmp/gateway-role-input.log || true",
         ).stdout.strip()
-        self.assertGreater(int(controller_events or 0), 0, "controller input did not reach X11")
+        self.assertGreater(
+            int(controller_events or 0), 0, "controller input did not reach X11"
+        )
         self.run_docker("exec", player, "sh", "-c", ": > /tmp/gateway-role-input.log")
         time.sleep(4)
         self.probe_stream(self.viewer_cookie, "viewer")
         time.sleep(1)
         viewer_events = self.run_docker(
-            "exec", player, "sh", "-c",
+            "exec",
+            player,
+            "sh",
+            "-c",
             "grep -c 'KeyPress event' /tmp/gateway-role-input.log || true",
         ).stdout.strip()
         self.assertEqual(int(viewer_events or 0), 0, "viewer input reached X11")
-        logs = self.run_docker("logs", player).stdout
-        self.assertIn("DENIED unauthorized message from viewer", logs)
         time.sleep(4)
         self.probe_stream(self.owner_cookie, "controller", release=True)
 

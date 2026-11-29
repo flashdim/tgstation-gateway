@@ -439,27 +439,41 @@ Selkies token fields; denies unknown/admin API routes and viewer access to
 file, recording and other privileged operations; checks the upstream
 `AUTH_SUCCESS` role before exposing an upgraded stream; and counts only
 confirmed controller WebSockets. Selkies 2.2.1 enforces viewer input denial.
-Release, logout, session expiry and detected key rotation/revocation replace
-the slot token table, close tracked viewer and controller sockets, and keep the
-slot quarantined until the old path is confirmed closed. Gateway startup starts
-each slot quarantined and clears its Selkies token table before reopening
-claims.
+Controller release, logout, expiry and detected key rotation/revocation
+quarantine the slot, close tracked viewer and controller sockets, and replace
+the slot token table. The slot is not reopened until Selkies rejects each
+revoked controller token and its master-authenticated `/api/sessions` endpoint
+reports no active streams. If fencing cannot be confirmed within five seconds,
+the slot stays quarantined. Viewer logout/revocation removes only that grant
+and closes its stream; viewers are never promoted. Gateway startup clears the
+token table and confirms no active streams before reopening claims.
 
 Selkies applies token-table changes asynchronously. The gateway therefore
-closes its own established connections and waits up to five seconds before
-releasing a slot; a successful token-table API response alone is not a fencing
-acknowledgment. Run one gateway instance per deployment. Player containers
-share the same desktop, BYOND account and persistent data across viewers and
-successive controllers, so this is intended only for a trusted group, not
-private per-user desktops or data.
+closes its own established connections, probes revoked credentials against
+Selkies, and waits for backend session removal before releasing a slot; a
+successful token-table API response alone is not a fencing acknowledgment.
+Run one gateway instance per deployment. Player containers share the same
+desktop, BYOND account and persistent data across viewers and successive
+controllers, so this is intended only for a trusted group, not private
+per-user desktops or data.
 
 Go and Docker/Traefik fixture tests exercise role assignment, forged
 credentials and URLs, privileged API denial, cross-slot isolation, WebSocket
-role verdicts and established-socket closure. These fixtures do not prove real
-game input behavior, media delivery, full BYOND gameplay or host security.
-Verify those separately before deployment; access controls beyond this
-single-host boundary and protection from host/Docker administrators remain
-operator responsibilities.
+role verdicts, revoked sessions and established-socket closure. The optional
+`tests/test_selkie_gateway.py` integration test runs against the supported
+Selkies image when `GATEWAY_TEST_SELKIES_IMAGE` is set. It verified controller
+keyboard input reaches X11, viewer input is denied, privileged viewer APIs are
+rejected, and release fences an established stream. For example:
+
+```sh
+GATEWAY_TEST_SELKIES_IMAGE='ghcr.io/selkies-project/selkies-egl-desktop:26.04@sha256:cee92447ae1445c0af4c26a73e32caa7d7cf31aed51b5c5e6549d94cc8fa8c9e' \
+  python3 -m unittest discover -s tests -p 'test_selkie_gateway.py' -v
+```
+
+This verifies the Selkies role boundary, not browser media, the full BYOND
+player image, gameplay, or host security. Verify those separately before
+deployment; access controls beyond this single-host boundary and protection
+from host/Docker administrators remain operator responsibilities.
 
 #### Recovery and operator cleanup
 

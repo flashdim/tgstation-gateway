@@ -58,17 +58,19 @@ type streamGrant struct {
 }
 
 type playerSlot struct {
-	name         string
-	prefix       string
-	upstream     *url.URL
-	masterToken  string
-	mu           sync.Mutex
-	owner        string
-	generation   string
-	quarantined  bool
-	connectUntil time.Time
-	grants       map[string]*streamGrant
-	connections  map[*websocket.Conn]*streamGrant
+	name          string
+	prefix        string
+	upstream      *url.URL
+	masterToken   string
+	fenceMu       sync.Mutex
+	mu            sync.Mutex
+	owner         string
+	generation    string
+	quarantined   bool
+	connectUntil  time.Time
+	grants        map[string]*streamGrant
+	connections   map[*websocket.Conn]*streamGrant
+	pendingTokens map[string]struct{}
 }
 
 type gateway struct {
@@ -143,13 +145,14 @@ func newGateway(cfg config) (*gateway, error) {
 			return nil, err
 		}
 		g.slots[name] = &playerSlot{
-			name:        name,
-			prefix:      prefix,
-			upstream:    upstream,
-			masterToken: deriveMaster(cfg.masterKey, cfg.deployment, name),
-			quarantined: true,
-			grants:      make(map[string]*streamGrant),
-			connections: make(map[*websocket.Conn]*streamGrant),
+			name:          name,
+			prefix:        prefix,
+			upstream:      upstream,
+			masterToken:   deriveMaster(cfg.masterKey, cfg.deployment, name),
+			quarantined:   true,
+			grants:        make(map[string]*streamGrant),
+			connections:   make(map[*websocket.Conn]*streamGrant),
+			pendingTokens: make(map[string]struct{}),
 		}
 	}
 	return g, nil
@@ -281,10 +284,13 @@ func (g *gateway) logout(w http.ResponseWriter, r *http.Request) {
 	}
 	session := g.cookieSession(r)
 	record, ok := g.identity(r)
+	if err := g.store.logout(session); err != nil {
+		http.Error(w, "authorization state unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	if ok {
 		g.revokeSession(record.ID, record.ClientID)
 	}
-	_ = g.store.logout(session)
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: "", Path: "/", Secure: true, HttpOnly: true,
 		SameSite: http.SameSiteLaxMode, MaxAge: -1,
@@ -378,61 +384,89 @@ func (g *gateway) join(slot *playerSlot, session sessionRecord, intent string) (
 	defer g.claimMu.Unlock()
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
-	if slot.quarantined {
-		return nil, http.StatusServiceUnavailable
-	}
-	role := "viewer"
-	if slot.owner == "" {
-		if intent == "watch" {
-			return nil, http.StatusConflict
+	status := http.StatusServiceUnavailable
+	result := map[string]string(nil)
+	live, err := g.store.withLiveSession(session.ID, session.ClientID, func() error {
+		if slot.quarantined {
+			status = http.StatusServiceUnavailable
+			return nil
 		}
-		for _, other := range g.slots {
-			if other == slot {
-				continue
+		role := "viewer"
+		if slot.owner == "" {
+			if intent == "watch" {
+				status = http.StatusConflict
+				return nil
 			}
-			other.mu.Lock()
-			alreadyOwned := other.owner == session.ClientID
-			other.mu.Unlock()
-			if alreadyOwned {
-				return nil, http.StatusConflict
+			for _, other := range g.slots {
+				if other == slot {
+					continue
+				}
+				other.mu.Lock()
+				alreadyOwned := other.owner == session.ClientID
+				other.mu.Unlock()
+				if alreadyOwned {
+					status = http.StatusConflict
+					return nil
+				}
 			}
+			slot.owner = session.ClientID
+			generation, err := randomToken(16)
+			if err != nil {
+				slot.owner = ""
+				status = http.StatusServiceUnavailable
+				return nil
+			}
+			slot.generation = generation
+			slot.connectUntil = time.Now().Add(connectGrace)
+			role = "controller"
+		} else if slot.owner == session.ClientID {
+			role = "controller"
 		}
-		slot.owner = session.ClientID
-		generation, err := randomToken(16)
-		if err != nil {
-			slot.owner = ""
-			return nil, http.StatusServiceUnavailable
-		}
-		slot.generation = generation
-		slot.connectUntil = time.Now().Add(connectGrace)
-		role = "controller"
-	} else if slot.owner == session.ClientID {
-		role = "controller"
-	}
 
-	token, err := randomToken(32)
+		token, err := randomToken(32)
+		if err != nil {
+			if role == "controller" && len(slot.grants) == 0 {
+				slot.owner = ""
+				slot.generation = ""
+				slot.connectUntil = time.Time{}
+			}
+			status = http.StatusServiceUnavailable
+			return nil
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		grant := &streamGrant{
+			sessionID: session.ID, clientID: session.ClientID, role: role,
+			token: token, generation: slot.generation, ctx: ctx, cancel: cancel,
+			conns: make(map[*websocket.Conn]struct{}),
+		}
+		if previous := slot.grants[session.ID]; previous != nil {
+			g.closeGrantLocked(slot, previous)
+		}
+		slot.grants[session.ID] = grant
+		result = map[string]string{"role": role, "stream_path": slot.prefix}
+		status = http.StatusOK
+		return nil
+	})
 	if err != nil {
 		return nil, http.StatusServiceUnavailable
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	grant := &streamGrant{
-		sessionID: session.ID, clientID: session.ClientID, role: role,
-		token: token, generation: slot.generation, ctx: ctx, cancel: cancel,
-		conns: make(map[*websocket.Conn]struct{}),
+	if !live {
+		return nil, http.StatusUnauthorized
 	}
-	if previous := slot.grants[session.ID]; previous != nil {
-		g.closeGrantLocked(slot, previous)
+	if status != http.StatusOK {
+		return nil, status
 	}
-	slot.grants[session.ID] = grant
 	if err := g.provisionLocked(slot); err != nil {
-		delete(slot.grants, session.ID)
-		cancel()
-		if role == "controller" && len(slot.grants) == 0 {
+		if grant := slot.grants[session.ID]; grant != nil {
+			g.closeGrantLocked(slot, grant)
+			delete(slot.grants, session.ID)
+		}
+		if slot.owner == session.ClientID && g.controllerConnections(slot) == 0 {
 			slot.quarantined = true
 		}
 		return nil, http.StatusServiceUnavailable
 	}
-	return map[string]string{"role": role, "stream_path": slot.prefix}, http.StatusOK
+	return result, http.StatusOK
 }
 
 func (g *gateway) release(slot *playerSlot, clientID string) int {
@@ -448,8 +482,21 @@ func (g *gateway) release(slot *playerSlot, clientID string) int {
 }
 
 func (g *gateway) fenceLocked(slot *playerSlot) int {
+	generationAtRequest := slot.generation
 	slot.quarantined = true
-	for _, grant := range slot.grants {
+	slot.mu.Unlock()
+	slot.fenceMu.Lock()
+	slot.mu.Lock()
+	if slot.generation != generationAtRequest {
+		slot.fenceMu.Unlock()
+		return http.StatusOK
+	}
+	defer slot.fenceMu.Unlock()
+
+	grants := slot.grants
+	slot.grants = make(map[string]*streamGrant)
+	for _, grant := range grants {
+		slot.pendingTokens[grant.token] = struct{}{}
 		g.closeGrantLocked(slot, grant)
 	}
 	if err := g.provisionLocked(slot); err != nil {
@@ -462,6 +509,10 @@ func (g *gateway) fenceLocked(slot *playerSlot) int {
 		slot.mu.Lock()
 	}
 	if len(slot.connections) > 0 {
+		return http.StatusServiceUnavailable
+	}
+	if !g.waitForTokenRevocation(slot, deadline) ||
+		!g.waitForSelkiesSessionsEmpty(slot, deadline) {
 		return http.StatusServiceUnavailable
 	}
 	slot.grants = make(map[string]*streamGrant)
@@ -528,6 +579,127 @@ func (g *gateway) provisionLocked(slot *playerSlot) error {
 		return fmt.Errorf("Selkies rejected token table: %s", response.Status)
 	}
 	return nil
+}
+
+func (g *gateway) selkiesTokenRejected(ctx context.Context, slot *playerSlot, token string) bool {
+	target := *slot.upstream
+	if target.Scheme == "https" {
+		target.Scheme = "wss"
+	} else {
+		target.Scheme = "ws"
+	}
+	target.Path = slot.prefix + "api/websockets"
+	encoded := base64.RawURLEncoding.EncodeToString([]byte(token))
+	dialer := websocket.Dialer{
+		HandshakeTimeout: time.Second,
+		Subprotocols:     []string{"selkies", "selkies.token." + encoded},
+	}
+	headers := http.Header{"Origin": []string{g.config.origin}}
+	connection, response, err := dialer.DialContext(ctx, target.String(), headers)
+	if err != nil {
+		if response != nil && response.Body != nil {
+			_ = response.Body.Close()
+		}
+		return response != nil &&
+			response.StatusCode == http.StatusUnauthorized
+	}
+	defer connection.Close()
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		deadline = time.Now().Add(time.Second)
+	}
+	_ = connection.SetReadDeadline(deadline)
+	_, _, err = connection.ReadMessage()
+	var closeErr *websocket.CloseError
+	return errors.As(err, &closeErr) &&
+		(closeErr.Code == 4001 || closeErr.Code == 4002)
+}
+
+func (g *gateway) waitForTokenRevocation(slot *playerSlot, deadline time.Time) bool {
+	for time.Now().Before(deadline) {
+		tokens := make([]string, 0, len(slot.pendingTokens))
+		for token := range slot.pendingTokens {
+			tokens = append(tokens, token)
+		}
+		if len(tokens) == 0 {
+			return true
+		}
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
+		sem := make(chan struct{}, 16)
+		var wait sync.WaitGroup
+		var confirmed sync.Map
+	dispatch:
+		for _, token := range tokens {
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				break dispatch
+			}
+			wait.Add(1)
+			go func(token string) {
+				defer wait.Done()
+				defer func() { <-sem }()
+				attemptCtx, attemptCancel := context.WithTimeout(ctx, time.Second)
+				defer attemptCancel()
+				if g.selkiesTokenRejected(attemptCtx, slot, token) {
+					confirmed.Store(token, struct{}{})
+				}
+			}(token)
+		}
+		wait.Wait()
+		cancel()
+		confirmed.Range(func(key, _ any) bool {
+			delete(slot.pendingTokens, key.(string))
+			return true
+		})
+		if len(slot.pendingTokens) == 0 {
+			return true
+		}
+		time.Sleep(min(250*time.Millisecond, time.Until(deadline)))
+	}
+	return len(slot.pendingTokens) == 0
+}
+
+func (g *gateway) selkiesSessionsEmpty(ctx context.Context, slot *playerSlot) bool {
+	endpoint := *slot.upstream
+	endpoint.Path = slot.prefix + "api/sessions"
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
+	if err != nil {
+		return false
+	}
+	request.Header.Set("Authorization", "Bearer "+slot.masterToken)
+	response, err := g.http.Do(request)
+	if err != nil {
+		return false
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return false
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, 64*1024+1))
+	if err != nil || len(data) > 64*1024 {
+		return false
+	}
+	var payload struct {
+		Sessions []json.RawMessage `json:"sessions"`
+	}
+	if json.Unmarshal(data, &payload) != nil || payload.Sessions == nil {
+		return false
+	}
+	return len(payload.Sessions) == 0
+}
+
+func (g *gateway) waitForSelkiesSessionsEmpty(slot *playerSlot, deadline time.Time) bool {
+	for time.Now().Before(deadline) {
+		ctx, cancel := context.WithTimeout(context.Background(), min(time.Second, time.Until(deadline)))
+		empty := g.selkiesSessionsEmpty(ctx, slot)
+		cancel()
+		if empty {
+			return true
+		}
+		time.Sleep(min(100*time.Millisecond, time.Until(deadline)))
+	}
+	return false
 }
 
 func (g *gateway) player(w http.ResponseWriter, r *http.Request) {
@@ -730,6 +902,7 @@ func (g *gateway) stream(w http.ResponseWriter, r *http.Request, slot *playerSlo
 	target.Path = r.URL.Path
 	query := r.URL.Query()
 	query.Del("token")
+	query.Del("selkies_token")
 	target.RawQuery = query.Encode()
 	encoded := base64.RawURLEncoding.EncodeToString([]byte(grantToken))
 	dialer := websocket.Dialer{
@@ -895,31 +1068,47 @@ func (g *gateway) sweep() {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for range ticker.C {
-		live, err := g.store.liveSessions()
-		if err != nil {
-			continue
-		}
+		g.sweepOnce()
+	}
+}
+
+func (g *gateway) sweepOnce() {
+	live, err := g.store.liveSessions()
+	if err != nil {
 		for _, slot := range g.slots {
 			slot.mu.Lock()
-			for sessionID, grant := range slot.grants {
-				if !live[sessionID] {
-					g.closeGrantLocked(slot, grant)
-					delete(slot.grants, sessionID)
-					if slot.owner == grant.clientID && grant.role == "controller" {
-						_ = g.fenceLocked(slot)
-					} else {
-						_ = g.provisionLocked(slot)
-					}
+			for {
+				if g.fenceLocked(slot) != http.StatusOK ||
+					(slot.owner == "" && len(slot.grants) == 0 &&
+						len(slot.connections) == 0 && len(slot.pendingTokens) == 0) {
+					break
 				}
 			}
-			if !slot.quarantined && slot.owner != "" && g.controllerConnections(slot) == 0 &&
-				!slot.connectUntil.IsZero() && time.Now().After(slot.connectUntil) {
-				_ = g.fenceLocked(slot)
-			} else if slot.quarantined && slot.owner != "" {
-				_ = g.fenceLocked(slot)
-			}
+			slot.quarantined = true
 			slot.mu.Unlock()
 		}
+		return
+	}
+	for _, slot := range g.slots {
+		slot.mu.Lock()
+		for sessionID, grant := range slot.grants {
+			if !live[sessionID] {
+				g.closeGrantLocked(slot, grant)
+				delete(slot.grants, sessionID)
+				if slot.owner == grant.clientID && grant.role == "controller" {
+					_ = g.fenceLocked(slot)
+				} else {
+					_ = g.provisionLocked(slot)
+				}
+			}
+		}
+		if slot.quarantined {
+			_ = g.fenceLocked(slot)
+		} else if slot.owner != "" && g.controllerConnections(slot) == 0 &&
+			!slot.connectUntil.IsZero() && time.Now().After(slot.connectUntil) {
+			_ = g.fenceLocked(slot)
+		}
+		slot.mu.Unlock()
 	}
 }
 
@@ -928,7 +1117,9 @@ func (g *gateway) recover() {
 		allReady := true
 		for _, slot := range g.slots {
 			slot.mu.Lock()
-			if err := g.provisionLocked(slot); err != nil {
+			deadline := time.Now().Add(fenceWindow)
+			if err := g.provisionLocked(slot); err != nil ||
+				!g.waitForSelkiesSessionsEmpty(slot, deadline) {
 				allReady = false
 			} else {
 				slot.owner = ""

@@ -71,7 +71,7 @@ class Handler(BaseHTTPRequestHandler):
             supplied = self.headers.get("Authorization", "").removeprefix("Bearer ")
             with lock:
                 grant = tokens.get(supplied)
-            if not isinstance(grant, dict):
+            if supplied != os.environ["MASTER_TOKEN"] and not isinstance(grant, dict):
                 self.send_error(401)
                 return
             data = b'{"sessions":[]}'
@@ -123,15 +123,19 @@ class AuthProxyTest(unittest.TestCase):
             "GATEWAY_MANAGER_GPU": "false",
             "BYOND_SERVER": "tgstation:1337",
         }
-        master_token = base64.urlsafe_b64encode(
-            hmac.new(
-                MASTER_SECRET.encode(),
-                b"tgstation-gateway/selkies-master/v1\x00"
-                + self.project.encode()
-                + b"\x00LGplayer01",
-                hashlib.sha256,
-            ).digest()
-        ).rstrip(b"=").decode()
+        master_token = (
+            base64.urlsafe_b64encode(
+                hmac.new(
+                    MASTER_SECRET.encode(),
+                    b"tgstation-gateway/selkies-master/v1\x00"
+                    + self.project.encode()
+                    + b"\x00LGplayer01",
+                    hashlib.sha256,
+                ).digest()
+            )
+            .rstrip(b"=")
+            .decode()
+        )
         override = {
             "services": {
                 "landing": {
@@ -299,7 +303,9 @@ class AuthProxyTest(unittest.TestCase):
         self.fail(f"Timed out waiting for {description}: {last_error}\n{logs}")
 
     def issue_key(self):
-        issued = self.run_compose("run", "--rm", "-T", "--no-deps", "auth", "issue").stdout
+        issued = self.run_compose(
+            "run", "--rm", "-T", "--no-deps", "auth", "issue"
+        ).stdout
         client_id = issued.split("Client ID: ", 1)[1].splitlines()[0]
         key = issued.split("Key: ", 1)[1].splitlines()[0]
         return client_id, key
@@ -389,8 +395,10 @@ class AuthProxyTest(unittest.TestCase):
 
         self.run_compose("stop", "auth")
         self.wait_for(
-            lambda: self.request("/_gateway/ownership", headers=forged)[0]
-            in (404, 500, 502, 503, 504),
+            lambda: (
+                self.request("/_gateway/ownership", headers=forged)[0]
+                in (404, 500, 502, 503, 504)
+            ),
             "auth service failure",
         )
         status, _, _ = self.request(

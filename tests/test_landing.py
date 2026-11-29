@@ -887,7 +887,9 @@ setImmediate(() => process.stdout.write(JSON.stringify({list, error})));
             [card["children"][1]["children"][2]["textContent"] for card in cards],
             ["Play", "Reconnect", "Watch"],
         )
-        self.assertTrue(all(card["href"].startswith("https://gateway.example/") for card in cards))
+        self.assertTrue(
+            all(card["href"].startswith("https://gateway.example/") for card in cards)
+        )
 
     def test_lifecycle_alone_does_not_claim_viewer_occupancy(self):
         for state in (

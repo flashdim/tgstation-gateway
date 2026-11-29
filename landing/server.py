@@ -283,7 +283,9 @@ def main():
         print(f"Invalid landing configuration: {error}", file=sys.stderr)
         return 2
     LandingHandler.slot_registry = registry
-    LandingHandler.auth_enabled = os.environ.get("GATEWAY_CLIENT_AUTH", "false") == "true"
+    LandingHandler.auth_enabled = (
+        os.environ.get("GATEWAY_CLIENT_AUTH", "false") == "true"
+    )
     LandingHandler.occupancy_monitor = OccupancyMonitor(registry, endpoints)
     if endpoints:
         threading.Thread(

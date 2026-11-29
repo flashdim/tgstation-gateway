@@ -171,10 +171,12 @@ External access controls remain required.
 
 ### Optional authenticated slot ownership contract
 
-This is the proposed contract for [#48](https://github.com/flashdim/tgstation-gateway/issues/48)
+This is the selected contract for [#48](https://github.com/flashdim/tgstation-gateway/issues/48)
 and its design issue [#99](https://github.com/flashdim/tgstation-gateway/issues/99).
-The deployment target is the managed fixed-slot stack; a player image instance
-is a per-slot building block, not a supported standalone deployment.
+The role gateway and managed-stack integration are implemented on PR #112; full
+deployment and gameplay validation remains tracked separately. The deployment
+target is the managed fixed-slot stack; a player image instance is a per-slot
+building block, not a supported standalone deployment.
 
 #### Client identity
 
@@ -283,25 +285,31 @@ Basic auth and collaboration off) confirmed:
   sockets; neither a successful token-table write nor HTTP `101` is a teardown
   acknowledgment. Confirm fencing before returning a slot to `free`.
 
-Use one private master credential per slot and have a single broker serialize
-whole-table updates for each player. Scope random upstream tokens per
-browser-session grant, slot, role and generation. Keep them out of browser
-URLs, cookies and logs: a WebSocket-aware boundary should terminate the
-browser connection and supply the Selkies token subprotocol only on the
-private upstream connection, and inject the token in private API requests.
-Count controller presence only after the upstream role is confirmed. Leave
-collaboration off and deny public access to token management, transport
-switching and other administrative routes. Any private status poll in secure
-mode must authenticate separately, with its credential held server-side.
+The #103 gateway implementation uses one private master credential per slot
+and serializes whole-table updates for each player. Random upstream tokens are
+scoped to browser-session grants, slots, roles and lease generations; tokens
+stay out of browser URLs, cookies and logs. The gateway terminates browser
+WebSockets, supplies the Selkies token subprotocol only on private upstream
+connections, and injects grant tokens in private API requests. It counts
+controller presence only after Selkies confirms the role. Collaboration is
+disabled, and token management, transport switching and unknown APIs are not
+publicly reachable.
 
-The base-image probe does not verify browser media, actual input denial, the
-full BYOND image or gateway integration. [#103](https://github.com/flashdim/tgstation-gateway/issues/103)
-must validate upstream credential injection with the unmodified browser client
-or adapt the client, verify controller input and viewer denial for raw input
-and privileged APIs, and prove revocation, per-slot isolation and fencing
-with real streams. Do not enable the authenticated deployment until then
-and until [#105](https://github.com/flashdim/tgstation-gateway/issues/105)
-validates the full path. WebRTC and alternate transports are out of scope.
+The optional `tests/test_selkie_gateway.py` test was run against the exact
+supported Selkies image digest. It verified controller keyboard input reaches
+X11, viewer keyboard input is denied, privileged viewer APIs are rejected, and
+release closes an established controller stream. The gateway also probes each
+revoked token until Selkies rejects it and polls the master-authenticated
+`/api/sessions` endpoint until no upstream streams remain; if either check
+fails within five seconds, the slot remains quarantined. Gateway startup and
+authorization-store failures also quarantine slots until tokens and streams
+are confirmed clear. Go fixture tests cover forged credentials and URLs,
+viewer-denied APIs, and cross-slot isolation.
+
+These checks do not verify browser media, the full BYOND player image,
+gameplay, two real slots or the operator's proxy/firewall configuration.
+[#105](https://github.com/flashdim/tgstation-gateway/issues/105) tracks full
+deployment validation; WebRTC and alternate transports remain out of scope.
 
 #### Trust boundary and follow-up
 
@@ -319,19 +327,21 @@ upstream credentials. Retain origin checks, require TLS, isolate player
 origins from browser and untrusted network access, and keep Docker and
 administrative APIs private. Landing's private occupancy poll is read-only.
 
-The role boundary must authorize every relevant API request, upgrade and
-reconnect. Deny unknown routes and viewer access to input, settings, clipboard,
-file transfer and other privileged actions. A transport's authority must be
-bounded by the authenticated session and a renewable fence from the lease
-authority; on loss of authority deny new traffic and close established
-streams no later than fence expiry (at most five seconds). Do not reassign
-until the prior fence has expired and the old control path is closed.
+The role boundary authorizes relevant API requests, upgrades and reconnects.
+Unknown routes and viewer access to privileged APIs are denied; Selkies itself
+enforces viewer input denial. Ownership is intentionally single-gateway and
+single-host, not a distributed lease service: do not run multiple gateway
+instances. The gateway checks persisted session authority every second; if the
+store is unavailable, it quarantines slots, closes streams and requires
+confirmed Selkies token rejection and an empty backend session list before
+reopening them. Never reassign a slot while the old control path or credential
+remains usable.
 
 Implementation handoff: [#100](https://github.com/flashdim/tgstation-gateway/issues/100)
 authentication; [#101](https://github.com/flashdim/tgstation-gateway/issues/101)
 atomic join; [#102](https://github.com/flashdim/tgstation-gateway/issues/102)
 presence and release; [#103](https://github.com/flashdim/tgstation-gateway/issues/103)
-stream enforcement; [#104](https://github.com/flashdim/tgstation-gateway/issues/104)
+stream enforcement (implemented on PR #112); [#104](https://github.com/flashdim/tgstation-gateway/issues/104)
 landing; [#105](https://github.com/flashdim/tgstation-gateway/issues/105)
 deployment validation.
 

@@ -22,13 +22,16 @@ type fakeSelkies struct {
 	secret   []byte
 	deploy   string
 	tables   map[string]map[string]map[string]any
+	sessions map[string]bool
+	nextID   int
 	apiRoles []string
 }
 
 func newFakeSelkies(secret []byte, deployment string) *fakeSelkies {
 	return &fakeSelkies{
 		secret: secret, deploy: deployment,
-		tables: make(map[string]map[string]map[string]any),
+		tables:   make(map[string]map[string]map[string]any),
+		sessions: make(map[string]bool),
 	}
 }
 
@@ -56,6 +59,10 @@ func (f *fakeSelkies) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasSuffix(r.URL.Path, "/api/websockets") {
+		if r.URL.Query().Get("token") != "" || r.URL.Query().Get("selkies_token") != "" {
+			http.Error(w, "URL token forwarded", http.StatusBadRequest)
+			return
+		}
 		var token string
 		for _, protocol := range websocket.Subprotocols(r) {
 			if encoded, ok := strings.CutPrefix(protocol, "selkies.token."); ok {
@@ -91,6 +98,17 @@ func (f *fakeSelkies) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
+		f.mu.Lock()
+		f.nextID++
+		sessionID := fmt.Sprint(f.nextID)
+		f.sessions[sessionID] = true
+		f.mu.Unlock()
+		defer func() {
+			_ = conn.Close()
+			f.mu.Lock()
+			delete(f.sessions, sessionID)
+			f.mu.Unlock()
+		}()
 		verdict, _ := json.Marshal(map[string]string{"role": role, "slot": ""})
 		if err := conn.WriteMessage(websocket.TextMessage, append([]byte("AUTH_SUCCESS,"), verdict...)); err != nil {
 			_ = conn.Close()
@@ -107,6 +125,10 @@ func (f *fakeSelkies) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if strings.HasSuffix(r.URL.Path, "/api/sessions") {
+		if r.URL.Query().Get("token") != "" || r.URL.Query().Get("selkies_token") != "" {
+			http.Error(w, "URL token forwarded", http.StatusBadRequest)
+			return
+		}
 		role := ""
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		f.mu.Lock()
@@ -121,13 +143,18 @@ func (f *fakeSelkies) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		f.apiRoles = append(f.apiRoles, role+":api")
+		isMaster := r.Header.Get("Authorization") == "Bearer "+deriveMaster(f.secret, f.deploy, slot)
+		sessions := make([]map[string]string, 0, len(f.sessions))
+		for sessionID := range f.sessions {
+			sessions = append(sessions, map[string]string{"id": sessionID})
+		}
 		f.mu.Unlock()
-		if role == "" {
+		if role == "" && !isMaster {
 			http.Error(w, "no role token", http.StatusUnauthorized)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"sessions":[]}`)
+		_ = json.NewEncoder(w).Encode(map[string]any{"sessions": sessions})
 		return
 	}
 	http.NotFound(w, r)
@@ -314,7 +341,7 @@ func TestWebSocketRoleCannotBeForgedAndReleaseClosesEstablishedSocket(t *testing
 			"Authorization":     []string{"******"},
 		}
 		dialer := websocket.Dialer{Subprotocols: []string{"selkies", "selkies.token." + base64.RawURLEncoding.EncodeToString([]byte(forged))}}
-		conn, response, err := dialer.Dial("ws"+strings.TrimPrefix(fixture.server.URL, "http")+"/LGplayer01/api/websockets?token=forged", header)
+		conn, response, err := dialer.Dial("ws"+strings.TrimPrefix(fixture.server.URL, "http")+"/LGplayer01/api/websockets?token=forged&selkies_token=forged", header)
 		if err != nil && response != nil && response.Body != nil {
 			body, _ := io.ReadAll(response.Body)
 			return conn, fmt.Sprintf("%d %s", response.StatusCode, body), err
@@ -390,10 +417,99 @@ func TestModifiedPathsAndForgedHeadersDoNotGrantAccess(t *testing.T) {
 	if response.StatusCode != http.StatusForbidden {
 		t.Fatalf("forged query token granted access: %d", response.StatusCode)
 	}
+	response = fixture.request(t, ownerClient, ownerCookie, http.MethodGet, "/LGplayer01/api/sessions?token=forged&selkies_token=forged", nil)
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("owner API request with forged URL tokens returned %d", response.StatusCode)
+	}
 	response = fixture.request(t, otherClient, "", http.MethodGet, "/LGplayer01/api/sessions", nil)
 	response.Body.Close()
 	if response.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("forged identity headers bypassed authentication: %d", response.StatusCode)
+	}
+}
+
+func TestRevokedSessionCannotMintGrantAndLogoutFailsClosed(t *testing.T) {
+	fixture := newGatewayFixture(t, 1)
+	_, key, _ := fixture.store.issue()
+	client, cookie := fixture.client(t, key)
+	session, ok := fixture.gateway.identity(requestWithCookie(cookie))
+	if !ok {
+		t.Fatal("login session was not valid")
+	}
+	response := fixture.request(t, client, cookie, http.MethodPost, "/_gateway/logout", nil)
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("logout returned %d", response.StatusCode)
+	}
+	if _, status := fixture.gateway.join(fixture.gateway.slots["LGplayer01"], session, "play"); status != http.StatusUnauthorized {
+		t.Fatalf("revoked session minted a grant: %d", status)
+	}
+
+	_, key, _ = fixture.store.issue()
+	_, cookie = fixture.client(t, key)
+	fixture.gateway.store.path = t.TempDir()
+	response = fixture.request(t, client, cookie, http.MethodPost, "/_gateway/logout", nil)
+	response.Body.Close()
+	if response.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("logout reported success while state was unavailable: %d", response.StatusCode)
+	}
+}
+
+func TestAuthorizationStoreFailureFencesStreamsAndQuarantinesSlots(t *testing.T) {
+	fixture := newGatewayFixture(t, 1)
+	_, key, _ := fixture.store.issue()
+	client, cookie := fixture.client(t, key)
+	if status, _ := fixture.join(t, client, cookie, "LGplayer01", "play"); status != http.StatusOK {
+		t.Fatalf("controller join returned %d", status)
+	}
+	header := http.Header{
+		"Origin": []string{"https://gateway.test"},
+		"Cookie": []string{cookie},
+	}
+	streamURL := "ws" + strings.TrimPrefix(fixture.server.URL, "http") + "/LGplayer01/api/websockets"
+	connection, _, err := (&websocket.Dialer{Subprotocols: []string{"selkies"}}).Dial(streamURL, header)
+	if err != nil {
+		t.Fatalf("controller WebSocket failed: %v", err)
+	}
+	if _, message, err := connection.ReadMessage(); err != nil || !authRoleMatches(message, "controller") {
+		t.Fatalf("controller role was not confirmed: %q, %v", message, err)
+	}
+
+	statePath := fixture.gateway.store.path
+	fixture.gateway.store.path = t.TempDir()
+	fixture.gateway.sweepOnce()
+	_ = connection.SetReadDeadline(time.Now().Add(time.Second))
+	if _, _, err := connection.ReadMessage(); err == nil {
+		t.Fatal("established stream remained open while authorization state was unavailable")
+	}
+	slot := fixture.gateway.slots["LGplayer01"]
+	slot.mu.Lock()
+	if !slot.quarantined || len(slot.grants) != 0 || len(slot.connections) != 0 {
+		details := fmt.Sprintf("owner=%q quarantine=%t grants=%d connections=%d pending=%d",
+			slot.owner, slot.quarantined, len(slot.grants), len(slot.connections), len(slot.pendingTokens))
+		slot.mu.Unlock()
+		fixture.fake.mu.Lock()
+		sessions := fmt.Sprint(fixture.fake.sessions)
+		apiRoles := fmt.Sprint(fixture.fake.apiRoles)
+		fixture.fake.mu.Unlock()
+		t.Fatalf("authorization failure did not fence and quarantine the slot: %s sessions=%s api=%s",
+			details, sessions, apiRoles)
+	}
+	slot.mu.Unlock()
+	fixture.fake.mu.Lock()
+	tokenCount := len(fixture.fake.tables["LGplayer01"])
+	fixture.fake.mu.Unlock()
+	if tokenCount != 0 {
+		t.Fatalf("Selkies still had %d authorized tokens", tokenCount)
+	}
+
+	fixture.gateway.store.path = statePath
+	fixture.gateway.sweepOnce()
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	if slot.quarantined {
+		t.Fatal("slot remained quarantined after authorization state recovered and fencing succeeded")
 	}
 }
 

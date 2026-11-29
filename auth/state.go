@@ -245,6 +245,23 @@ func (s *stateStore) authenticate(session string) (sessionRecord, bool, error) {
 	return result, found, err
 }
 
+func (s *stateStore) withLiveSession(id, clientID string, fn func() error) (bool, error) {
+	found := false
+	err := s.locked(false, func(state *persistentState) error {
+		now := time.Now().Unix()
+		for _, record := range state.Sessions {
+			client, ok := state.Clients[record.ClientID]
+			if record.ID == id && record.ClientID == clientID && record.ExpiresAt > now &&
+				ok && !client.Revoked {
+				found = true
+				return fn()
+			}
+		}
+		return nil
+	})
+	return found, err
+}
+
 func (s *stateStore) liveSessions() (map[string]bool, error) {
 	live := make(map[string]bool)
 	err := s.locked(false, func(state *persistentState) error {

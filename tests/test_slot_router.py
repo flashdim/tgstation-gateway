@@ -164,7 +164,10 @@ class ComposeTest(unittest.TestCase):
         self.assertEqual(
             auth["labels"]["traefik.http.routers.gatewaytest-stream.priority"], "300"
         )
-        self.assertIn("PathPrefix(`/LGplayer`)", auth["labels"]["traefik.http.routers.gatewaytest-stream.rule"])
+        self.assertIn(
+            "PathPrefix(`/LGplayer`)",
+            auth["labels"]["traefik.http.routers.gatewaytest-stream.rule"],
+        )
         self.assertEqual(auth["environment"]["GATEWAY_SLOT_COUNT"], "4")
         self.assertEqual(
             config["networks"]["gateway_backend"]["name"], "gatewaytest-backend"
@@ -317,7 +320,9 @@ class ComposeTest(unittest.TestCase):
                 "Host(`play.example.org`) && PathPrefix(`/LGplayer01/`)",
                 args,
             )
-            self.assertTrue(any(value.startswith("SELKIES_MASTER_TOKEN=") for value in args))
+            self.assertTrue(
+                any(value.startswith("SELKIES_MASTER_TOKEN=") for value in args)
+            )
             self.assertIn("SELKIES_ALLOWED_ORIGINS=https://play.example.org", args)
             self.assertIn("SELKIES_ENABLE_COLLAB=false", args)
             env["GATEWAY_SELKIES_MASTER_SECRET"] = "m" * 48
