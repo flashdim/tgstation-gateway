@@ -18,13 +18,14 @@ import (
 )
 
 type fakeSelkies struct {
-	mu       sync.Mutex
-	secret   []byte
-	deploy   string
-	tables   map[string]map[string]map[string]any
-	sessions map[string]bool
-	nextID   int
-	apiRoles []string
+	mu                 sync.Mutex
+	secret             []byte
+	deploy             string
+	tables             map[string]map[string]map[string]any
+	sessions           map[string]bool
+	nextID             int
+	apiRoles           []string
+	failTokenProvision bool
 }
 
 func newFakeSelkies(secret []byte, deployment string) *fakeSelkies {
@@ -53,6 +54,11 @@ func (f *fakeSelkies) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.mu.Lock()
+		if f.failTokenProvision {
+			f.mu.Unlock()
+			http.Error(w, "provision failed", http.StatusServiceUnavailable)
+			return
+		}
 		f.tables[slot] = table
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusOK)
@@ -402,6 +408,62 @@ func TestWebSocketRoleCannotBeForgedAndReleaseClosesEstablishedSocket(t *testing
 	defer slot.mu.Unlock()
 	if slot.owner != "" || slot.quarantined {
 		t.Fatal("slot was not safely released after stream teardown")
+	}
+}
+
+func TestFailedControllerGrantProvisioningClosesViewerStreams(t *testing.T) {
+	fixture := newGatewayFixture(t, 1)
+	_, ownerKey, _ := fixture.store.issue()
+	_, viewerKey, _ := fixture.store.issue()
+	ownerClient, ownerCookie := fixture.client(t, ownerKey)
+	viewerClient, viewerCookie := fixture.client(t, viewerKey)
+	fixture.join(t, ownerClient, ownerCookie, "LGplayer01", "play")
+	fixture.join(t, viewerClient, viewerCookie, "LGplayer01", "watch")
+
+	viewerSession, ok := fixture.gateway.identity(requestWithCookie(viewerCookie))
+	if !ok {
+		t.Fatal("viewer session was not valid")
+	}
+	slot := fixture.gateway.slots["LGplayer01"]
+	slot.mu.Lock()
+	viewerToken := slot.grants[viewerSession.ID].token
+	slot.mu.Unlock()
+	header := http.Header{
+		"Origin":            []string{"https://gateway.test"},
+		"Cookie":            []string{viewerCookie},
+		"X-Forwarded-Proto": []string{"https"},
+	}
+	dialer := websocket.Dialer{Subprotocols: []string{
+		"selkies",
+		"selkies.token." + base64.RawURLEncoding.EncodeToString([]byte(viewerToken)),
+	}}
+	viewerConn, _, err := dialer.Dial(
+		"ws"+strings.TrimPrefix(fixture.server.URL, "http")+"/LGplayer01/api/websockets",
+		header,
+	)
+	if err != nil {
+		t.Fatalf("viewer WebSocket failed: %v", err)
+	}
+	defer viewerConn.Close()
+	if _, _, err := viewerConn.ReadMessage(); err != nil {
+		t.Fatalf("viewer did not receive Selkies role verdict: %v", err)
+	}
+
+	fixture.fake.mu.Lock()
+	fixture.fake.failTokenProvision = true
+	fixture.fake.mu.Unlock()
+	if status, _ := fixture.join(t, ownerClient, ownerCookie, "LGplayer01", "play"); status != http.StatusServiceUnavailable {
+		t.Fatalf("failed controller grant provisioning returned %d", status)
+	}
+	slot.mu.Lock()
+	quarantined, grants := slot.quarantined, len(slot.grants)
+	slot.mu.Unlock()
+	if !quarantined || grants != 0 {
+		t.Fatalf("failed provisioning left slot accessible: quarantined=%t grants=%d", quarantined, grants)
+	}
+	_ = viewerConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, _, err := viewerConn.ReadMessage(); err == nil {
+		t.Fatal("viewer stream survived failed controller grant provisioning")
 	}
 }
 

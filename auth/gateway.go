@@ -457,12 +457,11 @@ func (g *gateway) join(slot *playerSlot, session sessionRecord, intent string) (
 		return nil, status
 	}
 	if err := g.provisionLocked(slot); err != nil {
-		if grant := slot.grants[session.ID]; grant != nil {
+		slot.quarantined = true
+		for sessionID, grant := range slot.grants {
+			slot.pendingTokens[grant.token] = struct{}{}
 			g.closeGrantLocked(slot, grant)
-			delete(slot.grants, session.ID)
-		}
-		if slot.owner == session.ClientID && g.controllerConnections(slot) == 0 {
-			slot.quarantined = true
+			delete(slot.grants, sessionID)
 		}
 		return nil, http.StatusServiceUnavailable
 	}
