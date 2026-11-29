@@ -2,6 +2,7 @@ services:
   landing:
     labels:
       - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-landing.middlewares=${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize@docker,${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth@docker,${GATEWAY_DEPLOYMENT_ID:-tgportals}-landing-sanitize
+    networks: [edge, gateway_backend]
     environment:
       GATEWAY_CLIENT_AUTH: "true"
 

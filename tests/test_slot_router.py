@@ -170,6 +170,7 @@ class ComposeTest(unittest.TestCase):
         self.assertEqual(
             config["networks"]["gateway_backend"]["name"], "gatewaytest-backend"
         )
+        self.assertEqual(set(landing["networks"]), {"edge", "gateway_backend"})
         self.assertIn("gateway_backend", auth["networks"])
 
     def test_manager_compose_selkies_defaults_and_overrides(self):
