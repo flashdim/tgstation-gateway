@@ -383,6 +383,9 @@ private random `GATEWAY_SELKIES_MASTER_SECRET` of at least 32 bytes.
 Backend HTTP traffic and the Docker API are privileged: do not attach
 untrusted containers, publish backend ports, or let players reach Docker or
 container addresses. Host and Docker administrators can bypass this boundary.
+The player-side viewer watcher and its pre-launch recheck authenticate their
+loopback Selkies session polls using the slot's private master token. Failed
+observations do not start or stop Dream Seeker.
 Traefik must not trust forwarded headers from untrusted clients (do not enable
 `forwardedHeaders.insecure`); restrict any trusted upstream proxy explicitly.
 Do not log cookies, authorization headers, login bodies or identity headers.
@@ -416,6 +419,35 @@ docker compose -f examples/compose.traefik.yaml -f examples/compose.traefik.auth
 docker compose -f examples/compose.traefik.yaml -f examples/compose.traefik.auth.yaml run --rm --no-deps auth revoke CLIENT_ID
 ```
 
+**Upgrading from the Python auth service:** its `/data/auth.db` SQLite store is
+not migrated to the Go gateway's `/data/gateway.json`. The gateway refuses to
+use auth state while an `auth.db` entry exists beside the configured state
+file, even if `gateway.json` already exists. This also applies to a custom
+`--db`/`GATEWAY_AUTH_DB` directory. Do not work around the check by pointing
+the gateway at an empty directory: that silently loses the old identities.
+
+To explicitly reset and reissue:
+
+1. Block public access, stop the old auth service, gateway and manager, and
+   stop their managed player containers. Identify the exact `auth_data` Docker
+   volume used by the deployment (inspect the auth container's mounts before
+   removing it); do not remove player Wine volumes. Securely back up that
+   entire volume offline, including SQLite journal/WAL files, if rollback or
+   audit is required. Treat the backup as sensitive.
+2. Remove **only** the identified auth volume with `docker volume rm VOLUME_NAME`
+   and restart the Compose stack, which creates a fresh auth volume. For a
+   custom state directory, instead securely archive or remove all its auth
+   state, including `auth.db`, its journal/WAL/SHM files and `gateway.json`,
+   while all services are stopped. This is a destructive reset, not migration.
+3. Use the `issue` command above once per client and deliver each new key
+   privately. Update any operator records of client IDs, verify login and
+   access before reopening the service, and ask clients to sign in again.
+
+All previous keys, client IDs and browser sessions become invalid, including
+any issued into `gateway.json` before the reset; old IDs cannot be rotated or
+revoked in the new store. Do not restart the old service against the backup
+while the replacement is accessible, since doing so could revive old keys.
+
 Rotation and revocation invalidate all sessions for that client. Sign out at
 `/_gateway/logout` to invalidate only the current browser session. In each
 case, the gateway removes the affected grant, updates Selkies' token table and
@@ -439,14 +471,16 @@ Selkies token fields; denies unknown/admin API routes and viewer access to
 file, recording and other privileged operations; checks the upstream
 `AUTH_SUCCESS` role before exposing an upgraded stream; and counts only
 confirmed controller WebSockets. Selkies 2.2.1 enforces viewer input denial.
-Controller release, logout, expiry and detected key rotation/revocation
-quarantine the slot, close tracked viewer and controller sockets, and replace
-the slot token table. The slot is not reopened until Selkies rejects each
-revoked controller token and its master-authenticated `/api/sessions` endpoint
-reports no active streams. If fencing cannot be confirmed within five seconds,
-the slot stays quarantined. Viewer logout/revocation removes only that grant
-and closes its stream; viewers are never promoted. Gateway startup clears the
-token table and confirms no active streams before reopening claims.
+Controller release or loss of the last controller grant quarantines the slot,
+closes tracked viewer and controller sockets, and replaces the slot token table.
+The slot is not reopened until Selkies rejects the revoked tokens and its
+master-authenticated `/api/sessions` endpoint reports no active streams. If
+another controller grant survives a browser session's logout or expiry, the
+gateway revokes that session's token and streams while retaining the lease and
+other controller sessions. If revocation cannot be confirmed, the slot is
+quarantined. Viewer logout/revocation removes only that grant and closes its
+stream; viewers are never promoted. Gateway startup clears the token table and
+confirms no active streams before reopening claims.
 
 Selkies applies token-table changes asynchronously. The gateway therefore
 closes its own established connections, probes revoked credentials against

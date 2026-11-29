@@ -116,12 +116,17 @@ if os.environ.get("GATEWAY_RELEASE") != "true":
 status, _ = request("POST", "/slots/LGplayer01/release", "{}", origin=True)
 if status != 200:
     raise AssertionError(f"release failed: {status}")
-sock.settimeout(6)
 deadline = time.monotonic() + 6
 while time.monotonic() < deadline:
+    sock.settimeout(max(deadline - time.monotonic(), 0.001))
     try:
         opcode, payload = frame(stream)
-    except (EOFError, OSError, socket.timeout):
+    except socket.timeout as exc:
+        raise AssertionError("established controller socket timed out after release") from exc
+    except (EOFError, ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+        print(json.dumps({"role": role, "input_sent": True, "fenced": True}))
+        break
+    if opcode == 8:
         print(json.dumps({"role": role, "input_sent": True, "fenced": True}))
         break
     if opcode == 9:

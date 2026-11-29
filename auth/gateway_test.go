@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -361,16 +362,16 @@ func TestWebSocketRoleCannotBeForgedAndReleaseClosesEstablishedSocket(t *testing
 	if err != nil {
 		t.Fatalf("viewer should be able to watch: %v (%s)", err, detail)
 	}
+	defer viewerConn.Close()
 	_, message, err := viewerConn.ReadMessage()
 	if err != nil || !authRoleMatches(message, "viewer") {
 		t.Fatalf("Selkies role was not viewer: %q, %v", message, err)
 	}
-	_ = viewerConn.Close()
-
 	controllerConn, _, err := dial(ownerCookie, "forged-token")
 	if err != nil {
 		t.Fatalf("controller WebSocket failed: %v", err)
 	}
+	defer controllerConn.Close()
 	_, message, err = controllerConn.ReadMessage()
 	if err != nil || !authRoleMatches(message, "controller") {
 		t.Fatalf("Selkies role was not controller: %q, %v", message, err)
@@ -393,16 +394,8 @@ func TestWebSocketRoleCannotBeForgedAndReleaseClosesEstablishedSocket(t *testing
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("release returned %d", response.StatusCode)
 	}
-	_ = controllerConn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	if _, _, err := controllerConn.ReadMessage(); err == nil {
-		t.Fatal("established controller socket survived release")
-	}
-	_ = viewerConn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	if _, _, err := viewerConn.ReadMessage(); err == nil {
-		t.Fatal("established viewer socket survived release")
-	}
-	_ = controllerConn.Close()
-	_ = viewerConn.Close()
+	assertWebSocketClosed(t, controllerConn, 2*time.Second, "established controller socket survived release")
+	assertWebSocketClosed(t, viewerConn, 2*time.Second, "established viewer socket survived release")
 	slot := fixture.gateway.slots["LGplayer01"]
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
@@ -461,10 +454,7 @@ func TestFailedControllerGrantProvisioningClosesViewerStreams(t *testing.T) {
 	if !quarantined || grants != 0 {
 		t.Fatalf("failed provisioning left slot accessible: quarantined=%t grants=%d", quarantined, grants)
 	}
-	_ = viewerConn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	if _, _, err := viewerConn.ReadMessage(); err == nil {
-		t.Fatal("viewer stream survived failed controller grant provisioning")
-	}
+	assertWebSocketClosed(t, viewerConn, 2*time.Second, "viewer stream survived failed controller grant provisioning")
 }
 
 func TestModifiedPathsAndForgedHeadersDoNotGrantAccess(t *testing.T) {
@@ -534,6 +524,7 @@ func TestAuthorizationStoreFailureFencesStreamsAndQuarantinesSlots(t *testing.T)
 	if err != nil {
 		t.Fatalf("controller WebSocket failed: %v", err)
 	}
+	defer connection.Close()
 	if _, message, err := connection.ReadMessage(); err != nil || !authRoleMatches(message, "controller") {
 		t.Fatalf("controller role was not confirmed: %q, %v", message, err)
 	}
@@ -541,10 +532,7 @@ func TestAuthorizationStoreFailureFencesStreamsAndQuarantinesSlots(t *testing.T)
 	statePath := fixture.gateway.store.path
 	fixture.gateway.store.path = t.TempDir()
 	fixture.gateway.sweepOnce()
-	_ = connection.SetReadDeadline(time.Now().Add(time.Second))
-	if _, _, err := connection.ReadMessage(); err == nil {
-		t.Fatal("established stream remained open while authorization state was unavailable")
-	}
+	assertWebSocketClosed(t, connection, time.Second, "established stream remained open while authorization state was unavailable")
 	slot := fixture.gateway.slots["LGplayer01"]
 	slot.mu.Lock()
 	if !slot.quarantined || len(slot.grants) != 0 || len(slot.connections) != 0 {
@@ -572,6 +560,18 @@ func TestAuthorizationStoreFailureFencesStreamsAndQuarantinesSlots(t *testing.T)
 	defer slot.mu.Unlock()
 	if slot.quarantined {
 		t.Fatal("slot remained quarantined after authorization state recovered and fencing succeeded")
+	}
+}
+
+func assertWebSocketClosed(t *testing.T, conn *websocket.Conn, timeout time.Duration, message string) {
+	t.Helper()
+	if err := conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
+		t.Fatalf("setting WebSocket read deadline: %v", err)
+	}
+	_, _, err := conn.ReadMessage()
+	var netErr net.Error
+	if err == nil || (errors.As(err, &netErr) && netErr.Timeout()) {
+		t.Fatalf("%s: %v", message, err)
 	}
 }
 

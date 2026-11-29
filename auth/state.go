@@ -53,6 +53,18 @@ func tokenHash(value string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func (s *stateStore) checkLegacy() error {
+	legacyPath := filepath.Join(filepath.Dir(s.path), "auth.db")
+	_, err := os.Lstat(legacyPath)
+	if err == nil {
+		return fmt.Errorf("legacy auth store %s detected; reset auth data and reissue keys as documented in README", legacyPath)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("cannot check for legacy auth store %s: %w", legacyPath, err)
+	}
+	return nil
+}
+
 func (s *stateStore) locked(update bool, fn func(*persistentState) error) error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
 		return err
@@ -70,6 +82,9 @@ func (s *stateStore) locked(update bool, fn func(*persistentState) error) error 
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN) //nolint:errcheck
 
+	if err := s.checkLegacy(); err != nil {
+		return err
+	}
 	state := persistentState{
 		Clients:  make(map[string]clientRecord),
 		Sessions: make(map[string]sessionRecord),

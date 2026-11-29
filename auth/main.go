@@ -71,6 +71,7 @@ func run(args []string) error {
 			Addr:              fmt.Sprintf("%s:%d", cfg.listen, cfg.port),
 			Handler:           gateway.handler(),
 			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       10 * time.Second,
 			WriteTimeout:      0,
 			IdleTimeout:       60 * time.Second,
 			MaxHeaderBytes:    32 << 10,

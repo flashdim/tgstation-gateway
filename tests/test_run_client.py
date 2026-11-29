@@ -642,6 +642,8 @@ class GameStartTest(unittest.TestCase):
             "BYOND_KEY_CHECK": str(ROOT / "container/byond-key-check.py"),
             "BYOND_VIEWER_CHECK": str(self.root / "viewer-check.py"),
         }
+        self.env.pop("SELKIES_MASTER_TOKEN", None)
+        self.env.pop("SELKIES_SUBFOLDER", None)
         (self.root / "viewer-check.py").write_text("import sys\nsys.exit(0)\n")
         (self.root / "pager").touch()
         start_time = Path(f"/proc/{os.getpid()}/stat").read_text().split()[21]
@@ -817,6 +819,72 @@ class GameStartTest(unittest.TestCase):
         server.body = b'{"sessions": [{}]}'
         self.assertEqual(self.start().wait(timeout=5), 0)
         self.assertTrue((self.root / "observed").exists())
+
+    def test_secure_watcher_and_game_start_use_private_slot_credential(self):
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.server.requests.append(
+                    (self.path, self.headers.get("Authorization"))
+                )
+                if self.headers.get("Authorization") != "Bearer " + "slot-private":
+                    self.send_response(401)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(self.server.body)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.requests = []
+        server.body = b'{"sessions": [{}]}'
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.env.update(
+            BYOND_VIEWER_CHECK=str(ROOT / "container/connect-on-selkies.py"),
+            SELKIES_PORT=str(server.server_address[1]),
+            SELKIES_SUBFOLDER="/LGplayer01/",
+            SELKIES_MASTER_TOKEN="wrong",
+        )
+        (self.root / "ready").touch()
+        self.assertEqual(self.start().wait(timeout=5), 75)
+        self.assertFalse((self.root / "launches").exists())
+        self.env.pop("SELKIES_MASTER_TOKEN")
+        self.assertEqual(self.start().wait(timeout=5), 75)
+        self.assertFalse((self.root / "launches").exists())
+
+        self.env["SELKIES_MASTER_TOKEN"] = "slot-private"
+        spec = importlib.util.spec_from_file_location(
+            "secure_connector", ROOT / "container/connect-on-selkies.py"
+        )
+        connector = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(connector)
+
+        def control(action):
+            subprocess.run(
+                ["bash", str(ROOT / "container/byond-game.sh"), action],
+                env=self.env,
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+
+        watcher = connector.SessionWatcher(self.env, control=control)
+        watcher.step()
+        self.assertTrue((self.root / "observed").exists())
+        self.assertEqual(
+            server.requests[-2:],
+            [("/LGplayer01/api/sessions", "Bearer " + "slot-private")] * 2,
+        )
+        server.body = b'{"sessions": []}'
+        watcher.step()
+        self.assertFalse((self.root / "observed").exists())
 
 
 if __name__ == "__main__":
