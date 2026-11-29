@@ -2,6 +2,8 @@ services:
   landing:
     labels:
       - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-landing.middlewares=${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize@docker,${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth@docker,${GATEWAY_DEPLOYMENT_ID:-tgportals}-landing-sanitize
+    environment:
+      GATEWAY_CLIENT_AUTH: "true"
 
   manager:
     image: tgstation-gateway-auth-manager:local
@@ -11,31 +13,33 @@ services:
       dockerfile: examples/manager.Dockerfile
     environment:
       GATEWAY_CLIENT_AUTH: "true"
+      GATEWAY_PLAYER_NETWORK: ${GATEWAY_DEPLOYMENT_ID:-tgportals}-backend
+      GATEWAY_SELKIES_MASTER_SECRET: ${GATEWAY_SELKIES_MASTER_SECRET:?Set GATEWAY_SELKIES_MASTER_SECRET to a private random value}
 
   auth:
     build:
       context: ..
       dockerfile: auth/Dockerfile
     image: ${GATEWAY_AUTH_IMAGE:-ghcr.io/flashdim/tgstation-gateway-auth:latest}
+    command: ["serve"]
     init: true
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     environment:
-      AUTH_ORIGIN: https://${GATEWAY_PLAY_HOST:?Set GATEWAY_PLAY_HOST to your Traefik hostname}
-    command:
-      [
-        "serve",
-        "--trusted-proxy",
-        "${GATEWAY_AUTH_PROXY_IP:?Set GATEWAY_AUTH_PROXY_IP to Traefik's address on the private network}",
-      ]
+      GATEWAY_PLAY_HOST: ${GATEWAY_PLAY_HOST:?Set GATEWAY_PLAY_HOST to your Traefik hostname}
+      GATEWAY_DEPLOYMENT_ID: ${GATEWAY_DEPLOYMENT_ID:-tgportals}
+      GATEWAY_SLOT_COUNT: ${GATEWAY_SLOT_COUNT:-4}
+      GATEWAY_AUTH_PROXY_IP: ${GATEWAY_AUTH_PROXY_IP:?Set GATEWAY_AUTH_PROXY_IP to Traefik's address on the private network}
+      GATEWAY_SELKIES_MASTER_SECRET: ${GATEWAY_SELKIES_MASTER_SECRET:?Set GATEWAY_SELKIES_MASTER_SECRET to a private random value}
     volumes:
       - auth_data:/data
     networks:
       edge:
         aliases:
           - ${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth
+      gateway_backend: {}
     labels:
       - traefik.enable=true
       - traefik.docker.network=${GATEWAY_TRAEFIK_NETWORK:-public}
@@ -47,6 +51,12 @@ services:
       - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.service=${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public
       - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.middlewares=${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize
       - traefik.http.services.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.loadbalancer.server.port=8000
+      - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-stream.rule=Host(`${GATEWAY_PLAY_HOST:?Set GATEWAY_PLAY_HOST to your Traefik hostname}`) && (PathPrefix(`/LGplayer`) || PathPrefix(`/slots/`) || Path(`/_gateway/ownership`))
+      - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-stream.entrypoints=${GATEWAY_TRAEFIK_ENTRYPOINT:-https}
+      - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-stream.priority=300
+      - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-stream.tls=true
+      - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-stream.service=${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public
+      - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-stream.middlewares=${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize
       - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth.forwardauth.address=http://${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth:8000/_gateway/verify
       - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth.forwardauth.trustforwardheader=false
       - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth.forwardauth.authresponseheaders=X-Gateway-Client-ID,X-Gateway-Session-ID

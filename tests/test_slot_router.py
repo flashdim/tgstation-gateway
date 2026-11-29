@@ -27,6 +27,7 @@ class ComposeTest(unittest.TestCase):
             "GATEWAY_MANAGER_IMAGE": "ghcr.io/flashdim/tgstation-gateway-manager:latest",
             "GATEWAY_MANAGER_GPU": "false",
             "GATEWAY_IMAGE_POLICY": "pull",
+            "GATEWAY_SELKIES_MASTER_SECRET": "k" * 48,
             "DRI_RENDER_GID": "",
         }
 
@@ -124,11 +125,15 @@ class ComposeTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("GATEWAY_AUTH_PROXY_IP", result.stderr)
         env = {**missing, "GATEWAY_AUTH_PROXY_IP": "172.20.0.2"}
+        env["GATEWAY_SELKIES_MASTER_SECRET"] = "x" * 48
         config = json.loads(subprocess.check_output(command, env=env, text=True))
         landing, manager, auth = (
             config["services"][name] for name in ("landing", "manager", "auth")
         )
         self.assertEqual(manager["environment"]["GATEWAY_CLIENT_AUTH"], "true")
+        self.assertEqual(
+            manager["environment"]["GATEWAY_PLAYER_NETWORK"], "gatewaytest-backend"
+        )
         self.assertEqual(manager["image"], "tgstation-gateway-auth-manager:local")
         self.assertEqual(manager["pull_policy"], "build")
         self.assertTrue(
@@ -156,26 +161,46 @@ class ComposeTest(unittest.TestCase):
             labels["traefik.http.routers.gatewaytest-auth-public.rule"],
         )
         self.assertNotIn("ports", auth)
+        self.assertEqual(
+            auth["labels"]["traefik.http.routers.gatewaytest-stream.priority"], "300"
+        )
+        self.assertIn(
+            "PathPrefix(`/LGplayer`)",
+            auth["labels"]["traefik.http.routers.gatewaytest-stream.rule"],
+        )
+        self.assertEqual(auth["environment"]["GATEWAY_SLOT_COUNT"], "4")
+        self.assertEqual(
+            config["networks"]["gateway_backend"]["name"], "gatewaytest-backend"
+        )
+        self.assertIn("gateway_backend", auth["networks"])
 
     def test_manager_compose_selkies_defaults_and_overrides(self):
         self.env.update(SELKIES_UI_TITLE="Custom title", SELKIES_MANUAL_WIDTH="1280")
-        configs = []
-        for compose in (COMPOSE, ROOT / "examples/compose.yaml"):
-            result = subprocess.run(
-                ["docker", "compose", "-f", str(compose), "config", "--format", "json"],
-                env=self.env,
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            services = json.loads(result.stdout)["services"]
-            configs.append(services["manager" if compose == COMPOSE else "player"])
-        manager_env, player_env = (service["environment"] for service in configs)
-        for key, value in player_env.items():
-            if key.startswith("SELKIES_"):
-                self.assertEqual(manager_env.get(key), value, key)
+        result = subprocess.run(
+            ["docker", "compose", "-f", str(COMPOSE), "config", "--format", "json"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        manager_env = services["manager"]["environment"]
         self.assertEqual(manager_env["SELKIES_UI_TITLE"], "Custom title")
         self.assertEqual(manager_env["SELKIES_MANUAL_WIDTH"], "1280")
+
+    def test_manager_compose_supports_one_slot(self):
+        self.env["GATEWAY_SLOT_COUNT"] = "1"
+        result = subprocess.run(
+            ["docker", "compose", "-f", str(COMPOSE), "config", "--format", "json"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        services = json.loads(result.stdout)["services"]
+        self.assertEqual(set(services), {"landing", "manager"})
+        self.assertEqual(services["landing"]["environment"]["GATEWAY_SLOT_COUNT"], "1")
+        self.assertEqual(services["manager"]["environment"]["GATEWAY_SLOT_COUNT"], "1")
 
     def test_manager_forwards_selkies_environment_and_hashes_values(self):
         self.check_manager_selkies_environment()
@@ -223,6 +248,7 @@ class ComposeTest(unittest.TestCase):
                 "SELKIES_EMPTY": "",
                 "SELKIES_SUBFOLDER": "/wrong/",
                 "UNRELATED_SETTING": "ignored",
+                "GATEWAY_SELKIES_MASTER_SECRET": "k" * 48,
             }
 
             def run():
@@ -283,24 +309,24 @@ class ComposeTest(unittest.TestCase):
             self.assertNotEqual(run()[1], settings)
             env["SELKIES_CUSTOM"] = "value with spaces\nSELKIES_FAKE=injected"
             env["GATEWAY_CLIENT_AUTH"] = "true"
+            env["GATEWAY_PLAYER_NETWORK"] = "gatewaytest-backend"
             args, auth_settings = run()
             self.assertNotEqual(auth_settings, settings)
-            self.assertIn(
-                "traefik.http.routers.gatewaytest-player01.middlewares="
-                "gatewaytest-auth-sanitize@docker,gatewaytest-auth@docker,"
-                "gatewaytest-player01-sanitize",
+            self.assertIn("--network", args)
+            self.assertEqual(args[args.index("--network") + 1], "gatewaytest-backend")
+            self.assertNotIn("traefik.enable=true", args)
+            self.assertNotIn(
+                "traefik.http.routers.gatewaytest-player01.rule="
+                "Host(`play.example.org`) && PathPrefix(`/LGplayer01/`)",
                 args,
             )
-            for header in (
-                "Cookie",
-                "X-Gateway-Client-ID",
-                "X-Gateway-Session-ID",
-                "X-Gateway-Role",
-            ):
-                self.assertIn(
-                    f"traefik.http.middlewares.gatewaytest-player01-sanitize.headers.customrequestheaders.{header}=",
-                    args,
-                )
+            self.assertTrue(
+                any(value.startswith("SELKIES_MASTER_TOKEN=") for value in args)
+            )
+            self.assertIn("SELKIES_ALLOWED_ORIGINS=https://play.example.org", args)
+            self.assertIn("SELKIES_ENABLE_COLLAB=false", args)
+            env["GATEWAY_SELKIES_MASTER_SECRET"] = "m" * 48
+            self.assertNotEqual(run()[1], auth_settings)
 
     def test_gpu_override_mounts_metadata_only_in_manager(self):
         result = subprocess.run(

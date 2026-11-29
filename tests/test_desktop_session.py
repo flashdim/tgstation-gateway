@@ -10,6 +10,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+COMPOSE = ROOT / "examples/compose.traefik.yaml"
 
 
 class DesktopSessionTest(unittest.TestCase):
@@ -259,14 +260,16 @@ class DesktopSessionTest(unittest.TestCase):
                 ["-k", "/etc/service/byond"],
             )
 
-    def test_wayland_is_default_and_configurable_in_compose(self):
+    def test_wayland_is_default_and_configurable_in_managed_compose(self):
         dockerfile = (ROOT / "Dockerfile").read_text()
-        compose = (ROOT / "examples/compose.yaml").read_text()
+        compose = COMPOSE.read_text()
         self.assertIn("ARG SELKIES_WAYLAND=true", dockerfile)
         self.assertIn("SELKIES_WAYLAND: ${SELKIES_WAYLAND:-true}", compose)
 
-    def test_compose_sets_selkies_streaming_defaults_and_exposes_overrides(self):
-        compose = (ROOT / "examples/compose.yaml").read_text()
+    def test_managed_compose_sets_selkies_streaming_defaults_and_exposes_overrides(
+        self,
+    ):
+        compose = COMPOSE.read_text()
         defaults = {
             "SELKIES_MODE": "websockets",
             "SELKIES_AUTO_GPU": "true",
@@ -328,7 +331,7 @@ class DesktopSessionTest(unittest.TestCase):
 
     def test_selkies_uses_stock_presence_without_reset_hook(self):
         dockerfile = (ROOT / "Dockerfile").read_text()
-        compose = (ROOT / "examples/compose.yaml").read_text()
+        compose = COMPOSE.read_text()
         self.assertIn(
             "container/run-game-connection.sh /etc/service/byond-connect/run",
             dockerfile,
@@ -351,7 +354,7 @@ class DesktopSessionTest(unittest.TestCase):
 
     def test_display_size_is_only_set_by_explicit_compose_overrides(self):
         dockerfile = (ROOT / "Dockerfile").read_text()
-        compose = (ROOT / "examples/compose.yaml").read_text()
+        compose = COMPOSE.read_text()
         for setting in ("SELKIES_MANUAL_WIDTH", "SELKIES_MANUAL_HEIGHT"):
             with self.subTest(setting=setting):
                 self.assertNotIn(setting, dockerfile)

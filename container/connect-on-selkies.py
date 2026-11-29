@@ -18,8 +18,9 @@ class ObservationError(Exception):
     pass
 
 
-def sessions_present(port, path):
+def sessions_present(port, path, master_token=None):
     errors = []
+    headers = {"Authorization": "Bearer " + master_token} if master_token else {}
     for scheme in ("http", "https"):
         connection = None
         try:
@@ -32,7 +33,7 @@ def sessions_present(port, path):
                 connection = http.client.HTTPSConnection(
                     "127.0.0.1", port, timeout=3, context=context
                 )
-            connection.request("GET", path)
+            connection.request("GET", path, headers=headers)
             response = connection.getresponse()
             if response.status != 200:
                 errors.append(f"{scheme} returned HTTP {response.status}")
@@ -73,6 +74,11 @@ class SessionWatcher:
             if prefix
             else "/api/sessions"
         )
+        self.master_token = env.get("SELKIES_MASTER_TOKEN") or None
+        if self.master_token and not re.fullmatch(
+            r"[A-Za-z0-9._~+/-]+=*", self.master_token
+        ):
+            raise ValueError("SELKIES_MASTER_TOKEN is not a valid bearer token")
         self.control = control or self.run_control
         self.applied = None
         self.last_notice = None
@@ -93,7 +99,7 @@ class SessionWatcher:
 
     def step(self):
         try:
-            present = sessions_present(self.port, self.sessions_path)
+            present = sessions_present(self.port, self.sessions_path, self.master_token)
         except ObservationError as error:
             self.notice(f"Waiting for Selkies: {error}")
             return
@@ -137,7 +143,13 @@ def main():
             time.sleep(3600)
     if sys.argv[1:] == ["--check-viewer"]:
         try:
-            return 0 if sessions_present(watcher.port, watcher.sessions_path) else 77
+            return (
+                0
+                if sessions_present(
+                    watcher.port, watcher.sessions_path, watcher.master_token
+                )
+                else 77
+            )
         except ObservationError as error:
             print(f"Waiting for Selkies: {error}", file=sys.stderr, flush=True)
             return 75

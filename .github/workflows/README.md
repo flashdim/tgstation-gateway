@@ -22,6 +22,9 @@ CI publishes `dev` for main and `dev-pr<number>` for pull requests from this
 repository immediately after the build, before Compose validation, smoke tests,
 and runtime checks. These tags may therefore point to images that fail
 validation.
+The `selkies-integration` job runs the role and fencing test against the
+digest-pinned Selkies base image selected by the player Dockerfile. It checks
+controller and viewer keyboard input and release fencing, not BYOND gameplay.
 The player image (`image` job), landing image (`landing-image` job), auth image
 (`auth-image` job) and manager image (`manager-image` job) are built, published
 and tested in separate jobs

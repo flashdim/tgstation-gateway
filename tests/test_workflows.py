@@ -223,7 +223,7 @@ class WorkflowTest(unittest.TestCase):
             publish_step,
         )
         for validation in (
-            "name: Validate Compose example",
+            "name: Validate managed Compose example",
             "name: Smoke-test player image",
             "name: Smoke-test Wayland session",
             "tests/check-wine-runtime.sh",
@@ -268,6 +268,18 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertIn("ghcr.io/${{ github.repository }}-auth:", workflow)
         self.assertIn('docker tag tgstation-gateway-auth:ci "$IMAGE"', workflow)
+
+    def test_ci_runs_pinned_selkies_integration(self):
+        job = workflow_jobs("ci.yml")["selkies-integration"]
+        self.assertIn("needs: [formatting, changes]", job)
+        self.assertIn("needs.changes.outputs.run-ci == 'true'", job)
+        self.assertIn("selkies-egl-desktop:", job)
+        self.assertIn("@sha256:[0-9a-f]{64}", job)
+        self.assertIn(
+            'GATEWAY_TEST_SELKIES_IMAGE="$image" python3 -m unittest discover '
+            "-s tests -p test_selkie_gateway.py -v",
+            job,
+        )
 
     def test_release_smoke_tests_landing_image_before_publishing(self):
         jobs = workflow_jobs("publish.yml")

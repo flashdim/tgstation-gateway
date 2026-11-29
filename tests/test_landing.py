@@ -1,5 +1,6 @@
 from functools import partial
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -236,30 +237,6 @@ class LandingPageTest(unittest.TestCase):
                     1 + (b1 >> 6) + (b2 << 2) + ((b3 & 0x0F) << 10),
                 )
         self.assertEqual(set(dimensions.values()), {(32, 32)})
-
-    def test_compose_runs_localhost_only_landing_image(self):
-        compose = (ROOT / "examples/compose.yaml").read_text()
-        service = compose[compose.index("  landing:\n") : compose.index("  player:\n")]
-        self.assertIn(
-            "image: ${GATEWAY_LANDING_IMAGE:-"
-            "ghcr.io/flashdim/tgstation-gateway-landing:latest}",
-            service,
-        )
-        self.assertIn(
-            "GATEWAY_PLAY_HOST: ${GATEWAY_PLAY_HOST:-localhost:${GATEWAY_PORT:-8080}}",
-            service,
-        )
-        self.assertIn("profiles:\n      - landing\n", service)
-        self.assertIn("GATEWAY_SLOT_PATH: ${GATEWAY_SLOT_PATH:-/}", service)
-        self.assertIn(
-            "GATEWAY_SLOT_STATUS_PATH: ${GATEWAY_SLOT_STATUS_PATH:-/}", service
-        )
-        self.assertNotIn("volumes:", service)
-        self.assertNotIn("slots.js", service)
-        self.assertIn('"127.0.0.1:${GATEWAY_LANDING_PORT:-8000}:8000"', service)
-        self.assertIn("read_only: true", service)
-        self.assertIn("      - ALL\n", service)
-        self.assertNotIn("python:3.12-alpine", service)
 
     def test_smoke_test_fetches_the_tiled_background_asset(self):
         smoke = (ROOT / "tests/smoke-landing.sh").read_text()
@@ -705,7 +682,7 @@ assert.equal(singularity.hidden, true);
             timeout=30,
         )
 
-    def render(self, slots=None, js=None):
+    def render(self, slots=None, js=None, ownership=None):
         script = """
 const fs = require("fs");
 const vm = require("vm");
@@ -713,13 +690,20 @@ class Element {
   constructor(tag) { this.tag = tag; this.children = []; this.hidden = true; this.style = { setProperty: (name, value) => { this[name] = value; } }; }
   append(...children) { this.children.push(...children); }
   setAttribute(name, value) { this[name] = value; }
+  addEventListener(name, callback) { this[name + "Handler"] = callback; }
 }
 const list = new Element("div");
 const error = new Element("p");
 const context = {
   URL,
-  window: {},
-  fetch: async () => ({ok: true, json: async () => context.window.GATEWAY_SLOTS}),
+  window: {GATEWAY_AUTH_ENABLED: process.env.GATEWAY_TEST_AUTH === "true",
+           location: {assign: value => {context.location = value;}}},
+  fetch: async url => ({
+    ok: true, status: 200,
+    json: async () => url === "/_gateway/ownership"
+      ? JSON.parse(process.env.GATEWAY_TEST_OWNERSHIP || "{}")
+      : context.window.GATEWAY_SLOTS,
+  }),
   AbortSignal: {timeout: () => ({})},
   setTimeout: () => {},
   document: {
@@ -735,8 +719,11 @@ if (process.argv[2] === "js") {
   context.window.GATEWAY_SLOTS = JSON.parse(process.argv[3]);
 }
 vm.runInContext(fs.readFileSync(process.argv[1] + "/page.js", "utf8"), context);
-process.stdout.write(JSON.stringify({list, error}));
+setImmediate(() => process.stdout.write(JSON.stringify({list, error})));
 """
+        env = os.environ.copy()
+        env["GATEWAY_TEST_AUTH"] = "true" if ownership is not None else "false"
+        env["GATEWAY_TEST_OWNERSHIP"] = json.dumps(ownership or {})
         result = subprocess.run(
             [
                 "node",
@@ -750,6 +737,7 @@ process.stdout.write(JSON.stringify({list, error}));
             text=True,
             check=True,
             timeout=30,
+            env=env,
         )
         return json.loads(result.stdout)
 
@@ -876,6 +864,32 @@ process.stdout.write(JSON.stringify({list, error}));
                 "Play" if card is first else "Watch",
             )
         self.assertTrue(result["error"]["hidden"])
+
+    def test_authenticated_slots_follow_gateway_ownership(self):
+        result = self.render(
+            [
+                {"account": "LGplayer01", "url": "/LGplayer01/", "in_use": None},
+                {"account": "LGplayer02", "url": "/LGplayer02/", "in_use": None},
+                {"account": "LGplayer03", "url": "/LGplayer03/", "in_use": None},
+            ],
+            ownership={
+                "LGplayer01": "free",
+                "LGplayer02": "yours",
+                "LGplayer03": "occupied",
+            },
+        )
+        cards = result["list"]["children"]
+        self.assertEqual(
+            [card["children"][1]["children"][0]["textContent"] for card in cards],
+            ["SLOT [FREE]", "SLOT [YOURS]", "SLOT [OCCUPIED]"],
+        )
+        self.assertEqual(
+            [card["children"][1]["children"][2]["textContent"] for card in cards],
+            ["Play", "Reconnect", "Watch"],
+        )
+        self.assertTrue(
+            all(card["href"].startswith("https://gateway.example/") for card in cards)
+        )
 
     def test_lifecycle_alone_does_not_claim_viewer_occupancy(self):
         for state in (

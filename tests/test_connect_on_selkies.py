@@ -33,8 +33,10 @@ class SessionWatcherTest(TestCase):
         self.present = False
         self.enterContext(contextlib.redirect_stderr(io.StringIO()))
 
-        def sessions(port, path):
-            self.assertEqual((port, path), (8080, "/LGplayer01/api/sessions"))
+        def sessions(port, path, master_token):
+            self.assertEqual(
+                (port, path, master_token), (8080, "/LGplayer01/api/sessions", None)
+            )
             return self.present
 
         self.enterContext(
@@ -106,6 +108,11 @@ class SessionWatcherTest(TestCase):
                 with self.assertRaises(ValueError):
                     connector_module.SessionWatcher({"SELKIES_PORT": port})
 
+    def test_invalid_token_fails_closed_without_revealing_it(self):
+        with self.assertRaises(ValueError) as error:
+            connector_module.SessionWatcher({"SELKIES_MASTER_TOKEN": "bad\nsecret"})
+        self.assertNotIn("secret", str(error.exception))
+
 
 class KeyCheckTest(TestCase):
     def setUp(self):
@@ -170,3 +177,44 @@ class SessionsApiTest(TestCase):
         server.body = b'{"sessions": "not a list"}'
         with self.assertRaises(connector_module.ObservationError):
             connector_module.sessions_present(port, "/LGplayer01/api/sessions")
+
+    def test_secure_sessions_use_master_bearer_and_fail_closed(self):
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.server.requests.append(
+                    (self.path, self.headers.get("Authorization"))
+                )
+                if self.headers.get("Authorization") != "Bearer " + "slot-private":
+                    self.send_response(401)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"sessions": [{}]}')
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.requests = []
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        port = server.server_address[1]
+        path = "/LGplayer01/api/sessions"
+        self.assertTrue(connector_module.sessions_present(port, path, "slot-private"))
+        for token in (None, "wrong"):
+            with self.subTest(token=token):
+                with self.assertRaises(connector_module.ObservationError) as error:
+                    connector_module.sessions_present(port, path, token)
+                self.assertNotIn("wrong", str(error.exception))
+        self.assertEqual(
+            server.requests,
+            [
+                (path, "Bearer " + "slot-private"),
+                (path, None),
+                (path, "Bearer " + "wrong"),
+            ],
+        )

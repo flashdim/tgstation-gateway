@@ -1,8 +1,17 @@
 # Build from the repository root.
-FROM python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
+FROM golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY auth/*.go ./auth/
+WORKDIR /src/auth
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /gateway .
+WORKDIR /src
+RUN mkdir /data && chown 65534:65534 /data
 
-COPY auth/service.py /opt/gateway-auth/service.py
-RUN mkdir -p /data && chown 65534:65534 /data
+FROM scratch
+COPY --from=build /gateway /gateway
+COPY --from=build --chown=65534:65534 /data /data
 USER 65534:65534
 EXPOSE 8000
-ENTRYPOINT ["python3", "/opt/gateway-auth/service.py"]
+ENTRYPOINT ["/gateway"]

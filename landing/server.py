@@ -222,10 +222,11 @@ def build_slots(env):
     return SlotRegistry(SessionConfig.from_env(env)).snapshot()
 
 
-def render_slots(slots):
+def render_slots(slots, auth_enabled=False):
     data = json.dumps(slots, indent=2).replace("<", "\\u003c")
     return (
         "// Generated from configured slots and server-side lifecycle state.\n"
+        f"window.GATEWAY_AUTH_ENABLED = {json.dumps(auth_enabled)};\n"
         f"window.GATEWAY_SLOTS = {data};\n"
     ).encode()
 
@@ -234,6 +235,7 @@ class LandingHandler(SimpleHTTPRequestHandler):
     slot_registry = None
     status_monitor = None
     occupancy_monitor = None
+    auth_enabled = False
 
     def send_head(self):
         path = self.path.split("?", 1)[0]
@@ -253,7 +255,7 @@ class LandingHandler(SimpleHTTPRequestHandler):
                 ]
             )
             data = (
-                render_slots(slots)
+                render_slots(slots, self.auth_enabled)
                 if path == "/slots.js"
                 else json.dumps(slots).encode()
             )
@@ -281,6 +283,9 @@ def main():
         print(f"Invalid landing configuration: {error}", file=sys.stderr)
         return 2
     LandingHandler.slot_registry = registry
+    LandingHandler.auth_enabled = (
+        os.environ.get("GATEWAY_CLIENT_AUTH", "false") == "true"
+    )
     LandingHandler.occupancy_monitor = OccupancyMonitor(registry, endpoints)
     if endpoints:
         threading.Thread(
