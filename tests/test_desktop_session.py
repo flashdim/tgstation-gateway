@@ -10,7 +10,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-COMPOSE = ROOT / "examples/compose.traefik.yaml"
+COMPOSE = ROOT / "compose.yaml"
 
 
 class DesktopSessionTest(unittest.TestCase):
@@ -31,7 +31,7 @@ class DesktopSessionTest(unittest.TestCase):
             display_name = f":{os.read(read_fd, 32).decode().strip()}"
             env = {**os.environ, "DISPLAY": display_name}
             env.pop("XAUTHORITY", None)
-            script = ROOT / "container/x11-tray-ready.py"
+            script = ROOT / "player/container/x11-tray-ready.py"
 
             def readiness():
                 return subprocess.run(
@@ -130,7 +130,7 @@ class DesktopSessionTest(unittest.TestCase):
                 }
 
                 process = subprocess.Popen(
-                    ["sh", str(ROOT / "container/configure-plasma.sh")], **args
+                    ["sh", str(ROOT / "player/container/configure-plasma.sh")], **args
                 )
                 try:
 
@@ -165,11 +165,11 @@ class DesktopSessionTest(unittest.TestCase):
                     process.wait(timeout=5)
 
     def test_plasma_task_manager_and_tray_are_configured_at_login(self):
-        dockerfile = (ROOT / "Dockerfile").read_text()
-        layout = (ROOT / "container/plasma-layout.js").read_text()
-        autostart = (ROOT / "container/configure-plasma.desktop").read_text()
+        dockerfile = (ROOT / "player/Dockerfile").read_text()
+        layout = (ROOT / "player/container/plasma-layout.js").read_text()
+        autostart = (ROOT / "player/container/configure-plasma.desktop").read_text()
         self.assertIn(
-            "container/configure-plasma.desktop /etc/xdg/autostart/configure-plasma.desktop",
+            "player/container/configure-plasma.desktop /etc/xdg/autostart/configure-plasma.desktop",
             dockerfile,
         )
         self.assertIn('widget.type === "org.kde.plasma.taskmanager"', layout)
@@ -219,17 +219,17 @@ class DesktopSessionTest(unittest.TestCase):
         self.assertIn("Exec=/usr/local/bin/configure-plasma", autostart)
 
     def test_reset_session_shortcut_restarts_supervised_client(self):
-        dockerfile = (ROOT / "Dockerfile").read_text()
-        desktop = (ROOT / "container/reset-session.desktop").read_text()
-        script = (ROOT / "container/reset-session.sh").read_text()
+        dockerfile = (ROOT / "player/Dockerfile").read_text()
+        desktop = (ROOT / "player/container/reset-session.desktop").read_text()
+        script = (ROOT / "player/container/reset-session.sh").read_text()
         self.assertIn(
-            "container/reset-session.desktop /usr/share/applications/reset-session.desktop",
+            "player/container/reset-session.desktop /usr/share/applications/reset-session.desktop",
             dockerfile,
         )
         self.assertIn("Name=Reset Session", desktop)
         self.assertIn("Exec=/usr/local/bin/reset-session", desktop)
         self.assertIn("exec s6-svc -k /etc/service/byond", script)
-        dockerfile = (ROOT / "Dockerfile").read_text()
+        dockerfile = (ROOT / "player/Dockerfile").read_text()
         self.assertNotIn("SELKIES_RUN_AFTER_CONNECT=", dockerfile)
         self.assertNotIn("SELKIES_RUN_AFTER_CONTROLLER_", dockerfile)
 
@@ -242,7 +242,7 @@ class DesktopSessionTest(unittest.TestCase):
             )
             command.chmod(0o755)
             result = subprocess.run(
-                ["bash", str(ROOT / "container/reset-session.sh")],
+                ["bash", str(ROOT / "player/container/reset-session.sh")],
                 env={
                     **os.environ,
                     "PATH": f"{root}:{os.environ['PATH']}",
@@ -261,7 +261,7 @@ class DesktopSessionTest(unittest.TestCase):
             )
 
     def test_wayland_is_default_and_configurable_in_managed_compose(self):
-        dockerfile = (ROOT / "Dockerfile").read_text()
+        dockerfile = (ROOT / "player/Dockerfile").read_text()
         compose = COMPOSE.read_text()
         self.assertIn("ARG SELKIES_WAYLAND=true", dockerfile)
         self.assertIn("SELKIES_WAYLAND: ${SELKIES_WAYLAND:-true}", compose)
@@ -303,7 +303,7 @@ class DesktopSessionTest(unittest.TestCase):
                 self.assertIn(f"{setting}: ${{{setting}:-{default}}}", compose)
 
     def test_docker_image_sets_selkies_defaults(self):
-        dockerfile = (ROOT / "Dockerfile").read_text()
+        dockerfile = (ROOT / "player/Dockerfile").read_text()
         defaults = {
             "SELKIES_MODE": "websockets",
             "SELKIES_FRAMERATE": "60",
@@ -330,22 +330,22 @@ class DesktopSessionTest(unittest.TestCase):
                 self.assertIn(f"{setting}={rendered_default}", dockerfile)
 
     def test_selkies_uses_stock_presence_without_reset_hook(self):
-        dockerfile = (ROOT / "Dockerfile").read_text()
+        dockerfile = (ROOT / "player/Dockerfile").read_text()
         compose = COMPOSE.read_text()
         self.assertIn(
-            "container/run-game-connection.sh /etc/service/byond-connect/run",
+            "player/container/run-game-connection.sh /etc/service/byond-connect/run",
             dockerfile,
         )
         self.assertIn(
-            "container/connect-on-selkies.py /usr/local/bin/connect-on-selkies.py",
+            "player/container/connect-on-selkies.py /usr/local/bin/connect-on-selkies.py",
             dockerfile,
         )
         self.assertIn(
-            "container/byond-key-check.py /usr/local/bin/byond-key-check.py",
+            "player/container/byond-key-check.py /usr/local/bin/byond-key-check.py",
             dockerfile,
         )
         self.assertIn(
-            "container/byond-game.sh /usr/local/bin/byond-game.sh", dockerfile
+            "player/container/byond-game.sh /usr/local/bin/byond-game.sh", dockerfile
         )
         self.assertNotIn("SELKIES_RUN_AFTER_CONNECT", dockerfile)
         self.assertNotIn("SELKIES_RUN_AFTER_CONTROLLER_", dockerfile)
@@ -353,7 +353,7 @@ class DesktopSessionTest(unittest.TestCase):
         self.assertNotIn("SELKIES_RUN_AFTER_CONNECT", compose)
 
     def test_display_size_is_only_set_by_explicit_compose_overrides(self):
-        dockerfile = (ROOT / "Dockerfile").read_text()
+        dockerfile = (ROOT / "player/Dockerfile").read_text()
         compose = COMPOSE.read_text()
         for setting in ("SELKIES_MANUAL_WIDTH", "SELKIES_MANUAL_HEIGHT"):
             with self.subTest(setting=setting):
@@ -361,10 +361,10 @@ class DesktopSessionTest(unittest.TestCase):
                 self.assertIn(f"      {setting}:\n", compose)
 
     def test_plasma_defaults_are_installed_as_system_defaults(self):
-        dockerfile = (ROOT / "Dockerfile").read_text()
-        layout = (ROOT / "container/plasma-default-layout.js").read_text()
+        dockerfile = (ROOT / "player/Dockerfile").read_text()
+        layout = (ROOT / "player/container/plasma-default-layout.js").read_text()
         self.assertIn(
-            "container/plasma-default-layout.js "
+            "player/container/plasma-default-layout.js "
             "/usr/share/plasma/look-and-feel/org.kde.breezedark.desktop/"
             "contents/layouts/org.kde.plasma.desktop-layout.js",
             dockerfile,
@@ -439,7 +439,7 @@ class DesktopSessionTest(unittest.TestCase):
         self.assertIn("SS13-Paradise-IanShuttle.png", attribution)
 
     def test_smoke_tests_expect_configured_panel_hiding_mode(self):
-        layout = (ROOT / "container/plasma-default-layout.js").read_text()
+        layout = (ROOT / "player/container/plasma-default-layout.js").read_text()
         self.assertIn('panel.hiding = "dodgewindows"', layout)
         for script in ("smoke-container.sh", "smoke-wayland.sh"):
             with self.subTest(script=script):

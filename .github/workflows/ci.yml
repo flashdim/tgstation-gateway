@@ -32,7 +32,8 @@ jobs:
             [ -n "$BASE_SHA" ] &&
             git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null &&
             git diff --quiet --no-renames "$BASE_SHA" HEAD -- \
-              Dockerfile .dockerignore container/ landing/ auth/ examples/ tests/ \
+              player/ manager/ landing/ auth/ compose.yaml compose.auth.yaml tests/ \
+              .dockerignore \
               .pre-commit-config.yaml .github/workflows/ci.yml .github/workflows/publish.yml; then
             echo "run-ci=false" >> "$GITHUB_OUTPUT"
           else
@@ -102,7 +103,7 @@ jobs:
       - name: Test roles and fencing against pinned Selkies
         run: |
           set -euo pipefail
-          image=$(awk '$1 == "FROM" && $2 ~ /^ghcr.io\/selkies-project\/selkies-egl-desktop:/ {print $2}' Dockerfile)
+          image=$(awk '$1 == "FROM" && $2 ~ /^ghcr.io\/selkies-project\/selkies-egl-desktop:/ {print $2}' player/Dockerfile)
           if [[ ! "$image" =~ ^ghcr\.io/selkies-project/selkies-egl-desktop:[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]]; then
             echo "Expected exactly one digest-pinned Selkies base image" >&2
             exit 1
@@ -290,7 +291,7 @@ jobs:
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
-          file: examples/manager.Dockerfile
+          file: manager/Dockerfile
           platforms: linux/amd64
           load: true
           tags: tgstation-gateway-manager:ci
@@ -340,7 +341,7 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/wine-prefix-cache/prefix.tar.gz
-          key: wine-prefix-v4-proton-${{ hashFiles('Dockerfile', 'container/wine-proton.env', 'container/install-client.sh', 'container/install-byond.sh', 'container/install-graphics.sh') }}
+          key: wine-prefix-v4-proton-${{ hashFiles('player/Dockerfile', 'player/container/wine-proton.env', 'player/container/install-client.sh', 'player/container/install-byond.sh', 'player/container/install-graphics.sh') }}
 
       - name: Prepare Wine prefix cache directory
         run: mkdir -p "$RUNNER_TEMP/wine-prefix-cache"
@@ -350,10 +351,10 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/wine-download-cache/wine-proton.tar.xz
-          key: wine-download-v1-${{ hashFiles('container/wine-proton.env') }}
+          key: wine-download-v1-${{ hashFiles('player/container/wine-proton.env') }}
 
       - name: Download or verify Proton Wine
-        run: sh container/download-wine.sh "$RUNNER_TEMP/wine-download-cache"
+        run: sh player/container/download-wine.sh "$RUNNER_TEMP/wine-download-cache"
 
       - name: Save Proton Wine download cache
         if: steps.wine-download.outputs.cache-hit != 'true'
@@ -376,6 +377,7 @@ jobs:
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
+          file: player/Dockerfile
           platforms: linux/amd64
           load: true
           tags: tgstation-gateway-player:ci
@@ -396,13 +398,13 @@ jobs:
       - name: Validate managed Compose example
         run: |
           GATEWAY_PLAY_HOST=play.example.org BYOND_SERVER=tgstation:1337 \
-            docker compose -f examples/compose.traefik.yaml config --quiet
+            docker compose -f compose.yaml config --quiet
           GATEWAY_PLAY_HOST=play.example.org BYOND_SERVER=tgstation:1337 GATEWAY_SLOT_COUNT=1 \
-            docker compose -f examples/compose.traefik.yaml config --format json |
+            docker compose -f compose.yaml config --format json |
             python3 -c 'import json, sys; services=json.load(sys.stdin)["services"]; assert set(services) == {"landing", "manager"} and services["manager"]["environment"]["GATEWAY_SLOT_COUNT"] == "1"'
-          python3 -c 'import json; p=json.load(open("examples/seccomp.json")); assert p["defaultAction"] == "SCMP_ACT_ERRNO" and any(rule["names"] == ["socket"] and rule["action"] == "SCMP_ACT_ALLOW" and rule.get("includes", {}).get("arches") == ["SCMP_ARCH_X86"] for rule in p["syscalls"])'
+          python3 -c 'import json; p=json.load(open("manager/seccomp.json")); assert p["defaultAction"] == "SCMP_ACT_ERRNO" and any(rule["names"] == ["socket"] and rule["action"] == "SCMP_ACT_ALLOW" and rule.get("includes", {}).get("arches") == ["SCMP_ARCH_X86"] for rule in p["syscalls"])'
           GATEWAY_PLAY_HOST=play.example.org BYOND_SERVER=tgstation:1337 DRI_RENDER_GID=123 \
-            docker compose -f examples/compose.traefik.yaml -f examples/compose.traefik.gpu.yaml config --quiet
+            docker compose -f compose.yaml -f manager/compose.gpu.yaml config --quiet
 
       - name: Smoke-test player image
         id: smoke-x11
@@ -442,7 +444,7 @@ jobs:
           for profile in default custom unconfined; do
             security_args=()
             case "$profile" in
-              custom) security_args+=(--security-opt seccomp=examples/seccomp.json) ;;
+              custom) security_args+=(--security-opt seccomp=manager/seccomp.json) ;;
               unconfined) security_args+=(--security-opt seccomp=unconfined) ;;
             esac
             for wayland in false true; do

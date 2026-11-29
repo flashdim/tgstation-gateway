@@ -65,7 +65,7 @@ class InstallClientTest(unittest.TestCase):
 
     def install(self, **extra_env):
         return subprocess.run(
-            ["sh", str(ROOT / "container/install-client.sh")],
+            ["sh", str(ROOT / "player/container/install-client.sh")],
             env={
                 **os.environ,
                 "WINEPREFIX": str(self.prefix),

@@ -1,0 +1,40 @@
+# Landing page
+
+`landing/` serves the gateway's browser-facing landing page and optional
+read-only status panels. Its Docker image contains the server, browser assets,
+and locally stored artwork.
+
+## Responsibilities
+
+- `server.py` validates startup configuration, serves the page, and generates
+  slot data from the configured deployment.
+- `sessions.py` queries each configured player's private Selkies endpoint for
+  streaming-viewer occupancy. Responses contain only boolean or unknown
+  occupancy, not session details or backend addresses.
+- `status.js` and the optional `GATEWAY_QUERY_HOST`/`GATEWAY_QUERY_PORT` pair
+  provide a read-only BYOND game-server status panel.
+- `index.html`, `page.js`, `wizard.js`, `narsie.js`, and `style.css` implement
+  the page and its browser interactions. `assets/` contains its local images
+  and attribution.
+
+The landing page lists configured slots and builds their links; it does not
+proxy player traffic, assign authenticated ownership, or report player
+container health. Viewer occupancy indicates connected streaming sessions,
+not whether a player is using the game. Failed or stale observations remain
+unknown rather than being reported as open.
+
+## Configuration
+
+The managed Compose deployment supplies `GATEWAY_PLAY_HOST`,
+`GATEWAY_PLAY_SCHEME`, `GATEWAY_SLOT_COUNT`, `GATEWAY_ACCOUNT_PREFIX`,
+`GATEWAY_SLOT_PATH`, `GATEWAY_DEPLOYMENT_ID`, and
+`GATEWAY_SLOT_STATUS_ORIGIN`. It optionally supplies `GATEWAY_QUERY_HOST` and
+`GATEWAY_QUERY_PORT` to enable the game status panel. Defaults and setup are
+listed in the [root README](../README.md); configuration and routes are
+assembled by the [root Compose file](../compose.yaml).
+
+Status origins are operator-configured private player backends. They must be
+reachable from the landing container and must not be derived from browser
+input. The landing page is not an authorization boundary: protect it and all
+player routes at the operator's proxy.
+

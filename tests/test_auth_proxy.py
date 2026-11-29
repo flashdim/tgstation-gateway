@@ -17,8 +17,8 @@ import uuid
 
 
 ROOT = Path(__file__).resolve().parents[1]
-COMPOSE = ROOT / "examples/compose.traefik.yaml"
-OVERLAY = ROOT / "examples/compose.traefik.auth.yaml"
+COMPOSE = ROOT / "compose.yaml"
+OVERLAY = ROOT / "compose.auth.yaml"
 HOST = "play.example.org"
 MASTER_SECRET = "test-master-secret-" * 3
 

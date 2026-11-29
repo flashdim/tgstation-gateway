@@ -140,11 +140,13 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(detect(base, "workflow_dispatch"), "run-ci=true")
             self.assertEqual(detect("0" * 40, "push"), "run-ci=true")
             for path in (
-                "Dockerfile",
                 ".dockerignore",
-                "container/new-file",
+                "player/Dockerfile",
+                "player/container/new-file",
                 "landing/assets/wallpapers/new-file",
-                "examples/slot-manager.sh",
+                "manager/slot-manager.sh",
+                "compose.yaml",
+                "compose.auth.yaml",
                 "tests/test_workflows.py",
                 ".pre-commit-config.yaml",
                 ".github/workflows/ci.yml",
@@ -154,11 +156,11 @@ class WorkflowTest(unittest.TestCase):
                     commit(path, "change")
                     self.assertEqual(detect(docs), "run-ci=true")
                     git("reset", "--hard", docs)
-            commit("container/new-file", "change")
+            commit("player/container/new-file", "change")
             commit("docs/guide.md", "later documentation")
             self.assertEqual(detect(docs), "run-ci=true")
             before_delete = git("rev-parse", "HEAD")
-            git("rm", "container/new-file")
+            git("rm", "player/container/new-file")
             git(
                 "-c",
                 "user.name=Test",
@@ -171,8 +173,8 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(detect(before_delete), "run-ci=true")
             self.assertEqual(detect(docs), "run-ci=false")
             before_rename = git("rev-parse", "HEAD")
-            (root / "container").mkdir(exist_ok=True)
-            git("mv", "docs/guide.md", "container/renamed")
+            (root / "player/container").mkdir(parents=True, exist_ok=True)
+            git("mv", "docs/guide.md", "player/container/renamed")
             git(
                 "-c",
                 "user.name=Test",
@@ -336,7 +338,7 @@ class WorkflowTest(unittest.TestCase):
     def test_manager_image_is_published_and_the_same_image_is_tested(self):
         ci = workflow_jobs("ci.yml")["manager-image"]
         release = workflow_jobs("publish.yml")["manager-image"]
-        self.assertIn("file: examples/manager.Dockerfile", ci)
+        self.assertIn("file: manager/Dockerfile", ci)
         self.assertIn("tags: tgstation-gateway-manager:ci", ci)
         self.assertIn("ghcr.io/${{ github.repository }}-manager:", ci)
         self.assertIn("format('dev-pr{0}', github.event.pull_request.number)", ci)
@@ -358,14 +360,14 @@ class WorkflowTest(unittest.TestCase):
             release.index("docker tag tgstation-gateway-manager:release"),
         )
         for job in (ci, release):
-            self.assertIn("file: examples/manager.Dockerfile", job)
+            self.assertIn("file: manager/Dockerfile", job)
             self.assertIn("load: true", job)
             self.assertIn(
                 "python3 -m unittest discover -s tests -p test_slot_router.py -v", job
             )
 
     def test_cached_prefix_requires_selected_runtime(self):
-        dockerfile = (ROOT / "Dockerfile").read_text()
+        dockerfile = (ROOT / "player/Dockerfile").read_text()
         block = re.search(
             r"RUN --mount=type=bind,from=wine-prefix-cache,target=/tmp/wine-prefix-cache \\\n(.*?)(?:\n\n)",
             dockerfile,

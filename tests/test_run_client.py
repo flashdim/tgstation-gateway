@@ -163,9 +163,9 @@ class RunClientTest(unittest.TestCase):
                 **os.environ,
                 "PATH": f"{commands}:{os.environ['PATH']}",
                 "XDG_RUNTIME_DIR": str(runtime),
-                "BYOND_GAME_CONTROL": str(ROOT / "container/byond-game.sh"),
-                "BYOND_KEY_CHECK": str(ROOT / "container/byond-key-check.py"),
-                "RUN_CLIENT_SCRIPT": str(ROOT / "container/run-client.sh"),
+                "BYOND_GAME_CONTROL": str(ROOT / "player/container/byond-game.sh"),
+                "BYOND_KEY_CHECK": str(ROOT / "player/container/byond-key-check.py"),
+                "RUN_CLIENT_SCRIPT": str(ROOT / "player/container/run-client.sh"),
                 "WINE_LOG": str(root / "wine-log"),
                 "EVENT_LOG": str(root / "event-log"),
                 "CLEANUP_LOG": str(root / "cleanup-log"),
@@ -219,7 +219,7 @@ class RunClientTest(unittest.TestCase):
             if wayland:
                 authority.write_text("test cookie")
                 subprocess.run(
-                    ["sh", str(ROOT / "container/publish-xwayland-env.sh")],
+                    ["sh", str(ROOT / "player/container/publish-xwayland-env.sh")],
                     env={
                         **env,
                         "XDG_SESSION_TYPE": "wayland",
@@ -234,7 +234,7 @@ class RunClientTest(unittest.TestCase):
                 self.assertNotIn("test cookie", handoff.read_text())
             script = "reset-session.sh" if reset else "run-client.sh"
             result = subprocess.run(
-                ["bash", str(ROOT / "container" / script)],
+                ["bash", str(ROOT / "player/container" / script)],
                 env=env,
                 capture_output=True,
                 text=True,
@@ -639,7 +639,7 @@ class GameStartTest(unittest.TestCase):
             "PATH": f"{commands}:{os.environ['PATH']}",
             "XDG_RUNTIME_DIR": str(runtime),
             "TEST_ROOT": str(self.root),
-            "BYOND_KEY_CHECK": str(ROOT / "container/byond-key-check.py"),
+            "BYOND_KEY_CHECK": str(ROOT / "player/container/byond-key-check.py"),
             "BYOND_VIEWER_CHECK": str(self.root / "viewer-check.py"),
         }
         self.env.pop("SELKIES_MASTER_TOKEN", None)
@@ -662,7 +662,7 @@ class GameStartTest(unittest.TestCase):
 
     def start(self):
         return subprocess.Popen(
-            ["bash", str(ROOT / "container/byond-game.sh"), "start"],
+            ["bash", str(ROOT / "player/container/byond-game.sh"), "start"],
             env=self.env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -731,14 +731,14 @@ class GameStartTest(unittest.TestCase):
 
     def test_watcher_reconciles_using_game_control(self):
         spec = importlib.util.spec_from_file_location(
-            "connector", ROOT / "container/connect-on-selkies.py"
+            "connector", ROOT / "player/container/connect-on-selkies.py"
         )
         connector = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(connector)
 
         def control(action):
             subprocess.run(
-                ["bash", str(ROOT / "container/byond-game.sh"), action],
+                ["bash", str(ROOT / "player/container/byond-game.sh"), action],
                 env=self.env,
                 check=True,
                 stdout=subprocess.DEVNULL,
@@ -778,18 +778,20 @@ class GameStartTest(unittest.TestCase):
         self.addCleanup(thread.join)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        self.env["BYOND_VIEWER_CHECK"] = str(ROOT / "container/connect-on-selkies.py")
+        self.env["BYOND_VIEWER_CHECK"] = str(
+            ROOT / "player/container/connect-on-selkies.py"
+        )
         self.env["SELKIES_PORT"] = str(server.server_address[1])
         (self.root / "ready").touch()
         spec = importlib.util.spec_from_file_location(
-            "connector_race", ROOT / "container/connect-on-selkies.py"
+            "connector_race", ROOT / "player/container/connect-on-selkies.py"
         )
         connector = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(connector)
 
         def control(action):
             subprocess.run(
-                ["bash", str(ROOT / "container/byond-game.sh"), action],
+                ["bash", str(ROOT / "player/container/byond-game.sh"), action],
                 env=self.env,
                 check=True,
                 stdout=subprocess.DEVNULL,
@@ -846,7 +848,7 @@ class GameStartTest(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         self.env.update(
-            BYOND_VIEWER_CHECK=str(ROOT / "container/connect-on-selkies.py"),
+            BYOND_VIEWER_CHECK=str(ROOT / "player/container/connect-on-selkies.py"),
             SELKIES_PORT=str(server.server_address[1]),
             SELKIES_SUBFOLDER="/LGplayer01/",
             SELKIES_MASTER_TOKEN="wrong",
@@ -860,14 +862,14 @@ class GameStartTest(unittest.TestCase):
 
         self.env["SELKIES_MASTER_TOKEN"] = "slot-private"
         spec = importlib.util.spec_from_file_location(
-            "secure_connector", ROOT / "container/connect-on-selkies.py"
+            "secure_connector", ROOT / "player/container/connect-on-selkies.py"
         )
         connector = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(connector)
 
         def control(action):
             subprocess.run(
-                ["bash", str(ROOT / "container/byond-game.sh"), action],
+                ["bash", str(ROOT / "player/container/byond-game.sh"), action],
                 env=self.env,
                 check=True,
                 stdout=subprocess.DEVNULL,

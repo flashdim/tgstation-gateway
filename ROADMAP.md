@@ -261,7 +261,7 @@ Use secure mode on the existing Selkies 2.2.1 pin; no upgrade is indicated
 for this mechanism. `#shared` is only a UI hint. The
 [2.2.1 secure-mode documentation](https://github.com/selkies-project/selkies/blob/d6b9351421bd503ffa89bdee78e2bce758b1ffe5/docs/secure-mode.md)
 describes server-side roles and live revocation. A disposable loopback probe
-of the exact `Dockerfile` base digest on amd64 (X11, WebSockets, slot subfolder,
+of the exact `player/Dockerfile` base digest on amd64 (X11, WebSockets, slot subfolder,
 Basic auth and collaboration off) confirmed:
 
 - The installed package reports 2.2.1 and exposes `--master-token` and
