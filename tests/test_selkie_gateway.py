@@ -120,7 +120,7 @@ sock.settimeout(6)
 deadline = time.monotonic() + 6
 while time.monotonic() < deadline:
     try:
-        opcode, payload = frame(sock)
+        opcode, payload = frame(stream)
     except (EOFError, OSError, socket.timeout):
         print(json.dumps({"role": role, "input_sent": True, "fenced": True}))
         break
