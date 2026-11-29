@@ -31,7 +31,9 @@ class DocumentationTest(unittest.TestCase):
         variables = {
             key
             for compose in (ROOT / "compose.yaml", ROOT / "compose.auth.yaml")
-            for key in re.findall(r"^      ([A-Z][A-Z0-9_]+):", compose.read_text(), re.M)
+            for key in re.findall(
+                r"^      ([A-Z][A-Z0-9_]+):", compose.read_text(), re.M
+            )
         }
         for variable in variables:
             if variable.startswith("SELKIES_UI_SIDEBAR_SHOW_"):

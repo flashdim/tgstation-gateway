@@ -29,4 +29,3 @@ deployment is not supported. Use `manager/seccomp.json` for direct Docker runs
 so the seccomp policy matches the managed player containers. Selkies display
 and streaming settings are supplied by the manager; their Compose defaults are
 listed in the [root README](../README.md).
-

@@ -35,4 +35,3 @@ TLS, network restrictions, or host security. Keep the auth data volume and
 issued client keys private. Do not expose the Docker API or player backends to
 clients. Player desktops and their data are shared by authorized viewers of a
 slot; this design does not create per-user desktops or BYOND accounts.
-

@@ -37,4 +37,3 @@ Status origins are operator-configured private player backends. They must be
 reachable from the landing container and must not be derived from browser
 input. The landing page is not an authorization boundary: protect it and all
 player routes at the operator's proxy.
-

@@ -40,4 +40,3 @@ host graphics devices to player containers. `GATEWAY_MANAGER_GPU` and
 
 For direct Docker runs, use `manager/seccomp.json` as the seccomp profile so
 Wine receives the same narrowly scoped syscall exception as managed players.
-
