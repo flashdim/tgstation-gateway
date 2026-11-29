@@ -84,7 +84,9 @@ jobs:
           persist-credentials: false
 
       - name: Run unit tests
-        run: python3 -m unittest discover -s tests -v
+        run: |
+          go test ./...
+          python3 -m unittest discover -s tests -v
 
   landing-screenshot:
     needs: unit-tests

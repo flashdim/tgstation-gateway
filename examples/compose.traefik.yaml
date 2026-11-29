@@ -92,6 +92,8 @@ networks:
   edge:
     external: true
     name: ${GATEWAY_TRAEFIK_NETWORK:-public}
+  gateway_backend:
+    name: ${GATEWAY_DEPLOYMENT_ID:-tgportals}-backend
 
 volumes:
   manager_lock:

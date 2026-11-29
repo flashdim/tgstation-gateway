@@ -1,6 +1,8 @@
-"""Exercise the optional auth overlay through a real Docker-provider Traefik."""
+"""Exercise the authenticated Traefik route with a Selkies-shaped backend."""
 
 import base64
+import hashlib
+import hmac
 import http.client
 import json
 import os
@@ -18,33 +20,77 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = ROOT / "examples/compose.traefik.yaml"
 OVERLAY = ROOT / "examples/compose.traefik.auth.yaml"
 HOST = "play.example.org"
+MASTER_SECRET = "test-master-secret-" * 3
 
 BACKEND = r"""
-import base64, hashlib, json, os
+import base64, json, os, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+lock = threading.Lock()
+tokens = {}
+def frame(payload):
+    data = payload.encode()
+    return bytes([0x81, len(data)]) + data
 class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        if self.path.split("?", 1)[0] != "/LGplayer01/api/tokens" or self.headers.get("Authorization") != "Bearer " + os.environ["MASTER_TOKEN"]:
+            self.send_error(401)
+            return
+        value = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+        with lock:
+            tokens.clear()
+            tokens.update(value)
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
     def do_GET(self):
-        data = json.dumps({"name": os.environ["FIXTURE_NAME"], "path": self.path,
-                           "headers": dict(self.headers)}).encode()
-        if self.headers.get("Upgrade", "").lower() == "websocket":
-            accept = base64.b64encode(hashlib.sha1(
+        if self.path.split("?", 1)[0] == "/LGplayer01/api/websockets":
+            supplied = ""
+            for item in self.headers.get("Sec-WebSocket-Protocol", "").split(","):
+                item = item.strip()
+                if item.startswith("selkies.token."):
+                    supplied = base64.urlsafe_b64decode(item.removeprefix("selkies.token.") + "==").decode()
+            with lock:
+                grant = tokens.get(supplied)
+            if not isinstance(grant, dict):
+                self.send_error(401)
+                return
+            accept = base64.b64encode(__import__("hashlib").sha1(
                 (self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()
             ).digest()).decode()
             self.send_response(101)
             self.send_header("Connection", "Upgrade")
             self.send_header("Upgrade", "websocket")
             self.send_header("Sec-WebSocket-Accept", accept)
-            self.send_header("X-Fixture-Request", base64.b64encode(data).decode())
+            self.send_header("Sec-WebSocket-Protocol", "selkies")
             self.end_headers()
-        else:
+            self.wfile.write(frame("AUTH_SUCCESS," + json.dumps({"role": grant["role"]})))
+            self.wfile.flush()
+            self.close_connection = True
+            return
+        if self.path.split("?", 1)[0] == "/LGplayer01/api/sessions":
+            supplied = self.headers.get("Authorization", "").removeprefix("Bearer ")
+            with lock:
+                grant = tokens.get(supplied)
+            if not isinstance(grant, dict):
+                self.send_error(401)
+                return
+            data = b'{"sessions":[]}'
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
+            return
+        data = json.dumps({"name": os.environ["FIXTURE_NAME"], "path": self.path,
+                           "headers": dict(self.headers)}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
     def log_message(self, *args):
         pass
-ThreadingHTTPServer(("0.0.0.0", int(os.environ["FIXTURE_PORT"])), Handler).serve_forever()
+ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("FIXTURE_PORT", "8080"))), Handler).serve_forever()
 """
 
 
@@ -67,6 +113,7 @@ class AuthProxyTest(unittest.TestCase):
             "GATEWAY_TRAEFIK_NETWORK": self.network,
             "GATEWAY_TRAEFIK_ENTRYPOINT": "https",
             "GATEWAY_AUTH_PROXY_IP": "127.0.0.1",
+            "GATEWAY_SELKIES_MASTER_SECRET": MASTER_SECRET,
             "GATEWAY_LANDING_IMAGE": os.environ["GATEWAY_TEST_BACKEND_IMAGE"],
             "GATEWAY_AUTH_IMAGE": f"{self.project}-auth:fixture",
             "GATEWAY_IMAGE": os.environ["GATEWAY_TEST_BACKEND_IMAGE"],
@@ -76,12 +123,23 @@ class AuthProxyTest(unittest.TestCase):
             "GATEWAY_MANAGER_GPU": "false",
             "BYOND_SERVER": "tgstation:1337",
         }
-        player_labels = self.manager_labels()
+        master_token = base64.urlsafe_b64encode(
+            hmac.new(
+                MASTER_SECRET.encode(),
+                b"tgstation-gateway/selkies-master/v1\x00"
+                + self.project.encode()
+                + b"\x00LGplayer01",
+                hashlib.sha256,
+            ).digest()
+        ).rstrip(b"=").decode()
         override = {
             "services": {
                 "landing": {
                     "entrypoint": ["python3", "-u", "-c", BACKEND],
-                    "environment": {"FIXTURE_PORT": "8000", "FIXTURE_NAME": "landing"},
+                    "environment": {
+                        "FIXTURE_NAME": "landing",
+                        "FIXTURE_PORT": "8000",
+                    },
                     "healthcheck": {"disable": True},
                 },
                 "traefik": {
@@ -96,12 +154,19 @@ class AuthProxyTest(unittest.TestCase):
                         "--entrypoints.https.address=:8443",
                     ],
                 },
-                "player": {
+                "player01": {
                     "image": os.environ["GATEWAY_TEST_BACKEND_IMAGE"],
-                    "networks": ["edge"],
+                    "container_name": f"{self.project}-player01",
+                    "networks": ["gateway_backend"],
                     "entrypoint": ["python3", "-u", "-c", BACKEND],
-                    "environment": {"FIXTURE_PORT": "8080", "FIXTURE_NAME": "player"},
-                    "labels": player_labels,
+                    "environment": {
+                        "FIXTURE_NAME": "player",
+                        "MASTER_TOKEN": master_token,
+                    },
+                    "labels": {
+                        "io.tgstation-gateway.project": "tgstation-gateway",
+                        "io.tgstation-gateway.deployment": self.project,
+                    },
                 },
             }
         }
@@ -139,10 +204,12 @@ class AuthProxyTest(unittest.TestCase):
         port = self.docker("port", proxy, "8443/tcp").stdout.strip()
         self.port = int(port.rsplit(":", 1)[1])
         self.run_compose(
-            "up", "-d", "--no-build", "--pull", "never", "landing", "auth", "player"
+            "up", "-d", "--no-build", "--pull", "never", "landing", "auth", "player01"
         )
         self.wait_for(lambda: self.request("/_gateway/login")[0] == 200, "public login")
-        self.wait_for(lambda: self.request("/")[0] == 302, "forward-auth middleware")
+        self.wait_for(
+            lambda: self.request("/_gateway/ownership")[0] == 401, "gateway recovery"
+        )
 
     def docker(self, *args):
         return subprocess.run(
@@ -180,46 +247,6 @@ class AuthProxyTest(unittest.TestCase):
             timeout=30,
         )
 
-    def manager_labels(self):
-        # Capture the manager's actual player labels without giving it daemon access.
-        script = (ROOT / "examples/slot-manager.sh").read_text()
-        for source, target in (
-            ("/run/gateway-lock/manager.lock", self.work / "lock"),
-            ("/run/gateway-lock/startup-generation", self.work / "generation"),
-            ("/opt/gateway/seccomp.json", self.work / "seccomp"),
-        ):
-            script = script.replace(source, str(target))
-        manager = self.work / "manager.sh"
-        manager.write_text(script)
-        (self.work / "seccomp").write_text("{}")
-        fake = self.work / "docker"
-        fake.write_text(
-            '#!/bin/sh\ncase "$1 $2" in\n'
-            '  "image inspect") echo sha256:fixture ;;\n'
-            '  "volume inspect") case "$4" in *deployment*) echo "$GATEWAY_DEPLOYMENT_ID";; '
-            '*slot*) echo 01;; *role*) case "$5" in *wine) echo wine;; *byond) echo byond;; *) echo data;; esac;; esac ;;\n'
-            '  "run -d") printf "%s\\0" "$@" > "$ARGS"; exit 43 ;;\n'
-            "esac\n"
-        )
-        fake.chmod(0o755)
-        env = {
-            **self.env,
-            "PATH": f"{self.work}:{os.environ['PATH']}",
-            "ARGS": str(self.work / "args"),
-        }
-        result = subprocess.run(
-            ["sh", str(manager)], env=env, capture_output=True, text=True, timeout=10
-        )
-        self.assertEqual(result.returncode, 43, result.stderr)
-        args = (self.work / "args").read_bytes().decode().split("\0")
-        labels = [
-            args[i + 1] for i, value in enumerate(args[:-1]) if value == "--label"
-        ]
-        self.assertTrue(
-            any(label.startswith("traefik.http.routers.") for label in labels)
-        )
-        return labels
-
     def request(self, path, *, method="GET", body=None, headers=None, websocket=False):
         headers = {"Host": HOST, **(headers or {})}
         if websocket:
@@ -229,18 +256,30 @@ class AuthProxyTest(unittest.TestCase):
                     "Upgrade": "websocket",
                     "Sec-WebSocket-Version": "13",
                     "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+                    "Sec-WebSocket-Protocol": "selkies, selkies.token.Zm9yZ2Vk",
                 }
             )
         conn = http.client.HTTPSConnection(
-            "127.0.0.1", self.port, context=ssl._create_unverified_context(), timeout=3
+            "127.0.0.1", self.port, context=ssl._create_unverified_context(), timeout=5
         )
         try:
             conn.request(method, path, body=body, headers=headers)
             response = conn.getresponse()
+            data = b""
+            if response.status == 101:
+                first, second = response.fp.read(2)
+                size = second & 0x7F
+                if size == 126:
+                    size = int.from_bytes(response.fp.read(2), "big")
+                elif size == 127:
+                    size = int.from_bytes(response.fp.read(8), "big")
+                data = response.fp.read(size)
+            else:
+                data = response.read()
             return (
                 response.status,
                 {k.lower(): v for k, v in response.getheaders()},
-                response.read(),
+                data,
             )
         finally:
             conn.close()
@@ -255,45 +294,17 @@ class AuthProxyTest(unittest.TestCase):
                 last_error = exc
             time.sleep(0.2)
         logs = self.run_compose(
-            "logs", "--no-color", "traefik", "auth", "landing", "player"
+            "logs", "--no-color", "traefik", "auth", "landing", "player01"
         ).stdout
         self.fail(f"Timed out waiting for {description}: {last_error}\n{logs}")
 
-    def test_auth_chain_for_http_and_websocket(self):
-        ownership = self.run_compose(
-            "exec",
-            "-T",
-            "auth",
-            "python3",
-            "-c",
-            "import os; s=os.stat('/data'); print(os.getuid(), s.st_uid, s.st_gid)",
-        ).stdout.strip()
-        self.assertEqual(ownership, "65534 65534 65534")
-        issued = self.run_compose(
-            "exec", "-T", "auth", "python3", "/opt/gateway-auth/service.py", "issue"
-        ).stdout.splitlines()
-        client_id = issued[0].split(": ", 1)[1]
-        key = issued[1].split(": ", 1)[1]
-        status, _, page = self.request("/_gateway/login")
-        self.assertEqual(status, 200)
-        self.assertIn(b"<form", page)
-        forged = {
-            "X-Gateway-Client-ID": "forged-client",
-            "X-Gateway-Session-ID": "forged-session",
-            "X-Gateway-Role": "admin",
-            "Authorization": "******",
-        }
-        for path in ("/", "/LGplayer01/api/websockets", "/_gateway/verify"):
-            for websocket in (False, True):
-                with self.subTest(path=path, websocket=websocket):
-                    status, headers, _ = self.request(
-                        path, headers=forged, websocket=websocket
-                    )
-                    self.assertEqual(status, 302)
-                    self.assertEqual(
-                        headers["location"], f"https://{HOST}/_gateway/login"
-                    )
+    def issue_key(self):
+        issued = self.run_compose("run", "--rm", "-T", "--no-deps", "auth", "issue").stdout
+        client_id = issued.split("Client ID: ", 1)[1].splitlines()[0]
+        key = issued.split("Key: ", 1)[1].splitlines()[0]
+        return client_id, key
 
+    def login(self, key):
         status, headers, _ = self.request(
             "/_gateway/login",
             method="POST",
@@ -304,63 +315,90 @@ class AuthProxyTest(unittest.TestCase):
             },
         )
         self.assertEqual(status, 200)
-        cookie = headers["set-cookie"].split(";", 1)[0]
-        session_id = self.run_compose(
-            "exec",
-            "-T",
-            "auth",
-            "python3",
-            "-c",
-            "import sqlite3; print(sqlite3.connect('/data/auth.db').execute('select id from sessions').fetchone()[0])",
-        ).stdout.strip()
-        sent = {**forged, "Cookie": f"{cookie}; other=private"}
+        return headers["set-cookie"].split(";", 1)[0]
 
-        for path, name in (
-            ("/", "landing"),
-            ("/_gateway/verify", "landing"),
-            ("/LGplayer01/", "player"),
-            ("/LGplayer01/api/websockets", "player"),
+    def test_gateway_enforces_slot_roles_and_selkie_token_subprotocol(self):
+        client_id, owner_key = self.issue_key()
+        owner_cookie = self.login(owner_key)
+        status, headers, _ = self.request("/")
+        self.assertEqual(status, 302)
+        self.assertEqual(headers["location"], f"https://{HOST}/_gateway/login")
+
+        forged = {
+            "Cookie": f"{owner_cookie}; other=private",
+            "X-Gateway-Client-ID": "forged-client",
+            "X-Gateway-Session-ID": "forged-session",
+            "X-Gateway-Role": "admin",
+            "Authorization": "******",
+        }
+        status, _, _ = self.request(
+            "/slots/LGplayer01/join",
+            method="POST",
+            body='{"intent":"play"}',
+            headers={
+                **forged,
+                "Origin": f"https://{HOST}",
+                "Content-Type": "application/json",
+            },
+        )
+        self.assertEqual(status, 200)
+        status, _, ownership = self.request("/_gateway/ownership", headers=forged)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(ownership), {"LGplayer01": "yours"})
+
+        status, headers, message = self.request(
+            "/LGplayer01/api/websockets?token=forged",
+            headers={**forged, "Origin": f"https://{HOST}"},
+            websocket=True,
+        )
+        proxy_logs = self.run_compose("logs", "--no-color", "auth").stdout
+        self.assertEqual(status, 101, f"{message!r}\n{proxy_logs}")
+        self.assertEqual(headers["sec-websocket-protocol"], "selkies")
+        self.assertIn(b'"role": "controller"', message)
+        self.assertNotIn(b"forged", message)
+
+        _, viewer_key = self.issue_key()
+        viewer_cookie = self.login(viewer_key)
+        status, _, _ = self.request(
+            "/slots/LGplayer01/join",
+            method="POST",
+            body='{"intent":"watch"}',
+            headers={
+                "Cookie": viewer_cookie,
+                "Origin": f"https://{HOST}",
+                "Content-Type": "application/json",
+            },
+        )
+        self.assertEqual(status, 200)
+        for route in (
+            "/LGplayer01/api/files/",
+            "/LGplayer01/api/tokens",
+            "/LGplayer01/api/switch",
+            "/LGplayer02/api/sessions",
         ):
-            for websocket in (False, True):
-                with self.subTest(path=path, websocket=websocket, authenticated=True):
-                    status, headers, body = self.request(
-                        path, headers=sent, websocket=websocket
-                    )
-                    self.assertEqual(status, 101 if websocket else 200)
-                    if websocket:
-                        self.assertEqual(
-                            headers["sec-websocket-accept"],
-                            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
-                        )
-                        data = json.loads(
-                            base64.b64decode(headers["x-fixture-request"])
-                        )
-                    else:
-                        data = json.loads(body)
-                    self.assertEqual((data["name"], data["path"]), (name, path))
-                    received = {k.lower(): v for k, v in data["headers"].items()}
-                    for header in ("cookie", "authorization", "x-gateway-role"):
-                        self.assertNotIn(header, received)
-                    if name == "landing":
-                        self.assertEqual(received.get("x-gateway-client-id"), client_id)
-                        self.assertEqual(
-                            received.get("x-gateway-session-id"), session_id
-                        )
-                    else:
-                        self.assertNotIn("x-gateway-client-id", received)
-                        self.assertNotIn("x-gateway-session-id", received)
+            status, _, _ = self.request(route, headers={"Cookie": viewer_cookie})
+            self.assertNotEqual(status, 200, route)
+        status, headers, message = self.request(
+            "/LGplayer01/api/websockets",
+            headers={"Cookie": viewer_cookie, "Origin": f"https://{HOST}"},
+            websocket=True,
+        )
+        self.assertEqual(status, 101)
+        self.assertEqual(headers["sec-websocket-protocol"], "selkies")
+        self.assertIn(b'"role": "viewer"', message)
 
         self.run_compose("stop", "auth")
         self.wait_for(
-            lambda: self.request("/")[0] in (404, 500, 502, 503, 504), "auth removal"
+            lambda: self.request("/_gateway/ownership", headers=forged)[0]
+            in (404, 500, 502, 503, 504),
+            "auth service failure",
         )
-        for path in ("/", "/LGplayer01/api/websockets"):
-            for websocket in (False, True):
-                with self.subTest(
-                    path=path, websocket=websocket, auth_unavailable=True
-                ):
-                    status, _, _ = self.request(path, headers=sent, websocket=websocket)
-                    self.assertNotIn(status, (200, 101))
+        status, _, _ = self.request(
+            "/LGplayer01/api/websockets",
+            headers={"Cookie": owner_cookie, "Origin": f"https://{HOST}"},
+            websocket=True,
+        )
+        self.assertNotEqual(status, 101)
 
 
 if __name__ == "__main__":

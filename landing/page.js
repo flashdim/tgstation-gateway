@@ -27,8 +27,10 @@
       card.className = "slot";
       const watchUrl = new URL(url.href);
       watchUrl.hash = "shared";
-      card.target = "_blank";
-      card.rel = "noopener noreferrer";
+      if (!window.GATEWAY_AUTH_ENABLED) {
+        card.target = "_blank";
+        card.rel = "noopener noreferrer";
+      }
 
       const icon = document.createElement("span");
       icon.className = "slot-icon";
@@ -44,15 +46,68 @@
       account.textContent = slot.account;
       const action = document.createElement("span");
       action.className = "slot-action";
-      const update = inUse => {
-        const known = typeof inUse === "boolean";
-        card.href = inUse === true ? watchUrl.href : url.href;
-        status.className = `slot-status ${known ? (inUse ? "in-use" : "open") : "unknown"}`;
-        status.textContent = `SLOT [${known ? (inUse ? "IN USE" : "OPEN") : "UNKNOWN"}]`;
-        action.textContent = known ? (inUse ? "Watch" : "Play") : "Open player";
+      let currentInUse = slot.in_use;
+      let currentOwnership = "unknown";
+      const update = value => {
+        if (window.GATEWAY_AUTH_ENABLED) {
+          currentOwnership = value;
+          const known = ["free", "yours", "occupied"].includes(value);
+          status.className = `slot-status ${known ? (value === "free" || value === "yours" ? "open" : "in-use") : "unknown"}`;
+          status.textContent = `SLOT [${known ? value.toUpperCase() : "UNKNOWN"}]`;
+          action.textContent = value === "free" ? "Play"
+            : value === "yours" ? "Reconnect"
+              : value === "occupied" ? "Watch" : "Unavailable";
+          card.href = url.href;
+          return;
+        }
+        currentInUse = value;
+        const known = typeof value === "boolean";
+        card.href = value === true ? watchUrl.href : url.href;
+        status.className = `slot-status ${known ? (value ? "in-use" : "open") : "unknown"}`;
+        status.textContent = `SLOT [${known ? (value ? "IN USE" : "OPEN") : "UNKNOWN"}]`;
+        action.textContent = known ? (value ? "Watch" : "Play") : "Open player";
       };
-      update(slot.in_use);
+      update(window.GATEWAY_AUTH_ENABLED ? "unknown" : slot.in_use);
       updates.set(slot.account, update);
+      if (window.GATEWAY_AUTH_ENABLED) {
+        card.addEventListener("click", async event => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          card.setAttribute("aria-busy", "true");
+          action.textContent = "Connecting…";
+          try {
+            if (!["free", "yours", "occupied"].includes(currentOwnership)) {
+              throw new Error("Slot ownership is unavailable. Refresh and try again.");
+            }
+            const response = await fetch(`/slots/${encodeURIComponent(slot.account)}/join`, {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ intent: currentOwnership === "occupied" ? "watch" : "play" }),
+              signal: AbortSignal.timeout(5000),
+            });
+            if (response.status === 401) {
+              window.location.assign("/_gateway/login");
+              return;
+            }
+            if (!response.ok) throw new Error("This slot is not available. Refresh and try again.");
+            const result = await response.json();
+            const destination = new URL(result.stream_path, window.location.origin);
+            if (!["controller", "viewer"].includes(result.role) ||
+                destination.origin !== window.location.origin || destination.pathname !== url.pathname ||
+                destination.search || destination.hash) {
+              throw new Error("The gateway returned an invalid stream route.");
+            }
+            window.location.assign(destination.href);
+          } catch (error) {
+            status.className = "slot-status unknown";
+            status.textContent = error.message || "Could not join this slot.";
+            action.textContent = "Retry";
+          } finally {
+            card.removeAttribute("aria-busy");
+          }
+        });
+      }
       details.append(status, account, action);
 
       const arrow = document.createElement("span");
@@ -71,6 +126,25 @@
 
   const refresh = async () => {
     try {
+      if (window.GATEWAY_AUTH_ENABLED) {
+        const response = await fetch("/_gateway/ownership", {
+          credentials: "same-origin",
+          cache: "no-store",
+          signal: AbortSignal.timeout(4000),
+        });
+        if (response.status === 401) {
+          window.location.assign("/_gateway/login");
+          return;
+        }
+        if (!response.ok) throw new Error("Ownership unavailable");
+        const ownership = await response.json();
+        if (!ownership || typeof ownership !== "object" || Array.isArray(ownership) ||
+            Object.values(ownership).some(value => !["free", "yours", "occupied", "unknown"].includes(value))) {
+          throw new Error("Invalid ownership status");
+        }
+        for (const [account, update] of updates) update(ownership[account] || "unknown");
+        return;
+      }
       const response = await fetch("slots.json", {
         cache: "no-store",
         signal: AbortSignal.timeout(4000),
@@ -88,7 +162,7 @@
       }
       for (const [account, update] of updates) update(occupancy.get(account));
     } catch {
-      for (const update of updates.values()) update(null);
+      for (const update of updates.values()) update(window.GATEWAY_AUTH_ENABLED ? "unknown" : null);
     } finally {
       setTimeout(refresh, 5000);
     }

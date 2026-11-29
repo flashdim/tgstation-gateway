@@ -4,6 +4,7 @@ set -eu
 deployment="${GATEWAY_DEPLOYMENT_ID:-tgportals}"
 count="${GATEWAY_SLOT_COUNT:-4}"
 network="${GATEWAY_TRAEFIK_NETWORK:-public}"
+player_network="${GATEWAY_PLAYER_NETWORK:-$network}"
 entrypoint="${GATEWAY_TRAEFIK_ENTRYPOINT:-https}"
 host="${GATEWAY_PLAY_HOST:?GATEWAY_PLAY_HOST is required}"
 image="${GATEWAY_IMAGE:-ghcr.io/flashdim/tgstation-gateway:latest}"
@@ -13,6 +14,7 @@ wayland="${SELKIES_WAYLAND:-true}"
 gpu="${GATEWAY_MANAGER_GPU:-false}"
 render_gid="${DRI_RENDER_GID:-}"
 auth="${GATEWAY_CLIENT_AUTH:-false}"
+master_secret="${GATEWAY_SELKIES_MASTER_SECRET:-}"
 
 if ! printf '%s' "$deployment" | grep -Eq '^[a-z0-9][a-z0-9_-]{0,47}$'; then
     echo "GATEWAY_DEPLOYMENT_ID must be 1-48 lowercase letters, digits, _ or -" >&2
@@ -32,6 +34,10 @@ if ! printf '%s' "$entrypoint" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$'; t
 fi
 if ! printf '%s' "$network" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$'; then
     echo "GATEWAY_TRAEFIK_NETWORK must name one Docker network" >&2
+    exit 1
+fi
+if ! printf '%s' "$player_network" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$'; then
+    echo "GATEWAY_PLAYER_NETWORK must name one Docker network" >&2
     exit 1
 fi
 if ! printf '%s' "$server" | grep -Eq '^([a-zA-Z0-9._-]+|\[[0-9a-fA-F:.]+\]):[0-9]{1,5}$'; then
@@ -58,7 +64,13 @@ case "$image_policy" in
         ;;
 esac
 case "$auth" in
-    true | false) ;;
+    true)
+        if [ "${#master_secret}" -lt 32 ]; then
+            echo "GATEWAY_SELKIES_MASTER_SECRET must contain at least 32 bytes" >&2
+            exit 1
+        fi
+        ;;
+    false) ;;
     *)
         echo "GATEWAY_CLIENT_AUTH must be true or false" >&2
         exit 1
@@ -94,6 +106,9 @@ if ! flock -n 9; then
 fi
 docker info >/dev/null
 docker network inspect "$network" >/dev/null
+if [ "$auth" = true ]; then
+    docker network inspect "$player_network" >/dev/null
+fi
 if [ "$image_policy" = pull ]; then
     docker pull "$image"
 fi
@@ -112,8 +127,26 @@ selkies_names="$(selkies_env | xargs -0 -r sh -c '
         printf "%s\n" "${entry%%=*}"
     done
 ' sh)"
+derive_master_token() {
+    printf '%s' "$master_secret" |
+        GATEWAY_DEPLOYMENT_ID="$deployment" GATEWAY_SLOT="$1" python3 -c '
+import base64, hashlib, hmac, os, sys
+secret = sys.stdin.buffer.read()
+message = b"tgstation-gateway/selkies-master/v1\0" + os.environ["GATEWAY_DEPLOYMENT_ID"].encode() + b"\0" + os.environ["GATEWAY_SLOT"].encode()
+print(base64.urlsafe_b64encode(hmac.new(secret, message, hashlib.sha256).digest()).rstrip(b"=").decode())
+'
+}
+master_hash=""
+if [ "$auth" = true ]; then
+    master_hash="$(
+        for number in $(seq 1 "$count"); do
+            slot_number="$(printf '%02d' "$number")"
+            derive_master_token "LGplayer$slot_number"
+        done | sha256sum | cut -d ' ' -f 1
+    )"
+fi
 settings="$(
-    printf '%s\n' v8 "$image_id" "$server" "$network" "$wayland" "$profile_hash" "$host" "$entrypoint" "$gpu" "$render_gid" "$selkies_hash" "$auth" |
+    printf '%s\n' v9 "$image_id" "$server" "$network" "$player_network" "$wayland" "$profile_hash" "$host" "$entrypoint" "$gpu" "$render_gid" "$selkies_hash" "$auth" "$master_hash" |
         sha256sum | cut -d ' ' -f 1
 )"
 
@@ -265,6 +298,10 @@ reconcile() {
                     fi
                 ' >/dev/null
             echo "Starting player $name"
+            slot_master_token=""
+            if [ "$auth" = true ]; then
+                slot_master_token="$(derive_master_token "LGplayer$slot")"
+            fi
             set --
             if [ "$gpu" = true ]; then
                 set -- --device /dev/dri:/dev/dri --group-add "$render_gid"
@@ -272,46 +309,51 @@ reconcile() {
             for variable in $selkies_names; do
                 set -- "$@" -e "$variable"
             done
-            middlewares="$name-sanitize"
             if [ "$auth" = true ]; then
-                middlewares="$deployment-auth-sanitize@docker,$deployment-auth@docker,$middlewares"
+                set -- "$@" -e "SELKIES_MASTER_TOKEN=$slot_master_token" \
+                    -e "SELKIES_ALLOWED_ORIGINS=https://$host"
+            else
+                set -- "$@" \
+                    --label traefik.enable=true \
+                    --label "traefik.docker.network=$network" \
+                    --label "traefik.http.routers.$name.rule=Host(\`$host\`) && PathPrefix(\`/LGplayer$slot/\`)" \
+                    --label "traefik.http.routers.$name.entrypoints=$entrypoint" \
+                    --label "traefik.http.routers.$name.priority=100" \
+                    --label "traefik.http.routers.$name.tls=true" \
+                    --label "traefik.http.routers.$name.service=$name" \
+                    --label "traefik.http.routers.$name.middlewares=$name-sanitize" \
+                    --label "traefik.http.services.$name.loadbalancer.server.port=8080" \
+                    --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.Cookie=" \
+                    --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.Authorization=" \
+                    --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.X-Gateway-Client-ID=" \
+                    --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.X-Gateway-Session-ID=" \
+                    --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.X-Gateway-Role=" \
+                    --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.Cf-Access-Jwt-Assertion=" \
+                    --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.Cf-Access-Authenticated-User-Email=" \
+                    --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.Cf-Access-Client-Id=" \
+                    --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.Cf-Access-Client-Secret="
             fi
-            docker run -d --name "$name" --platform linux/amd64 --init \
-                --restart unless-stopped --network "$network" \
-                --memory 8g --cpus 2 --pids-limit 2048 --shm-size 6g \
-                --security-opt seccomp=/opt/gateway/seccomp.json \
-                --health-cmd "curl -fsS --max-time 2 -o /dev/null http://localhost:8080/LGplayer$slot/api/health" \
-                --health-interval 5s --health-timeout 5s --health-start-period 60s --health-retries 3 \
+            set -- "$@" \
                 --label "io.tgstation-gateway.project=tgstation-gateway" \
                 --label "$owner_label=$deployment" --label "$role_label=player" \
                 --label "$slot_label=$slot" \
                 --label "io.tgstation-gateway.account=LGplayer$slot" \
                 --label "io.tgstation-gateway.settings=$settings" \
-                --label "io.tgstation-gateway.startup-generation=$generation" \
-                --label traefik.enable=true \
-                --label "traefik.docker.network=$network" \
-                --label "traefik.http.routers.$name.rule=Host(\`$host\`) && PathPrefix(\`/LGplayer$slot/\`)" \
-                --label "traefik.http.routers.$name.entrypoints=$entrypoint" \
-                --label "traefik.http.routers.$name.priority=100" \
-                --label "traefik.http.routers.$name.tls=true" \
-                --label "traefik.http.routers.$name.service=$name" \
-                --label "traefik.http.routers.$name.middlewares=$middlewares" \
-                --label "traefik.http.services.$name.loadbalancer.server.port=8080" \
-                --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.Cookie=" \
-                --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.Authorization=" \
-                --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.X-Gateway-Client-ID=" \
-                --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.X-Gateway-Session-ID=" \
-                --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.X-Gateway-Role=" \
-                --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.Cf-Access-Jwt-Assertion=" \
-                --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.Cf-Access-Authenticated-User-Email=" \
-                --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.Cf-Access-Client-Id=" \
-                --label "traefik.http.middlewares.$name-sanitize.headers.customrequestheaders.Cf-Access-Client-Secret=" \
+                --label "io.tgstation-gateway.startup-generation=$generation"
+            docker run -d --name "$name" --platform linux/amd64 --init \
+                --restart unless-stopped --network "$player_network" \
+                --memory 8g --cpus 2 --pids-limit 2048 --shm-size 6g \
+                --security-opt seccomp=/opt/gateway/seccomp.json \
+                --health-cmd "curl -fsS --max-time 2 -o /dev/null http://localhost:8080/LGplayer$slot/api/health" \
+                --health-interval 5s --health-timeout 5s --health-start-period 60s --health-retries 3 \
+                "$@" \
                 -e "BYOND_SERVER=$server" -e "BYOND_ACCOUNT=LGplayer$slot" \
                 -e "SELKIES_MODE=websockets" -e "SELKIES_WAYLAND=$wayland" \
+                -e SELKIES_ENABLE_COLLAB=false \
                 -e SELKIES_GAMEPAD_ENABLED=false -e SELKIES_MICROPHONE_ENABLED=false \
                 -e SELKIES_WEBCAM_ENABLED=false -e SELKIES_FILE_TRANSFERS=none \
                 -e SELKIES_PRINTING_ENABLED=false \
-                "$@" -e "SELKIES_SUBFOLDER=/LGplayer$slot/" \
+                -e "SELKIES_SUBFOLDER=/LGplayer$slot/" \
                 --mount "type=volume,source=$byond,target=/home/ubuntu/.wine/drive_c/users/steamuser/Documents/BYOND,volume-subpath=documents" \
                 -v "$data:/home/ubuntu/.local/share" \
                 "$image_id" >/dev/null

@@ -179,15 +179,16 @@ operators; Docker and host administrators can also reach the backends.
 Traefik-to-backend traffic is HTTP. For Cloudflare-to-origin protection, use
 Full (strict) with a valid Traefik certificate.
 
-For the optional client-key login, see the
+For the optional authenticated gateway, see the
 [slot ownership contract](ROADMAP.md#optional-authenticated-slot-ownership-contract)
 and [design issue #99](https://github.com/flashdim/tgstation-gateway/issues/99).
 The selected login design uses operator-issued client keys, with no SSO or
-external identity provider required. The optional overlay below implements login
-only; it does not implement ownership or streaming authorization.
-The Selkies 2.2.1 base-image probe confirmed role credentials and live WebSocket
-revocation in isolation; the examples do not enable that boundary, and
-`#shared` does not enforce viewer permissions.
+external identity provider required. The auth overlay routes player paths
+through the Go role gateway and isolates player containers from the Traefik
+network; the default deployment remains unauthenticated. The Selkies 2.2.1
+base-image probe confirmed role credentials and live WebSocket revocation in
+isolation; do not treat that probe or the fixture integration tests as proof of
+complete gameplay compatibility. `#shared` does not enforce viewer permissions.
 
 **The manager has unrestricted Docker daemon access**, equivalent to host root.
 It is a privileged component, not a player-accessible API. Only the manager
@@ -366,40 +367,33 @@ them. Before sharing access, verify your external authorization, direct-origin
 restrictions, all slot routes, WebSocket reconnects and gameplay. Integration
 tests use mock backends; real Cloudflare, media and gameplay remain unverified.
 
-#### Optional client-key login
+#### Optional authenticated controller/viewer gateway
 
-The optional `examples/compose.traefik.auth.yaml` overlay adds a local
-ForwardAuth service. **This is not a complete authorization boundary**:
-every signed-in client can still access every slot and its persistent data.
-It does not enforce slot ownership, viewer roles or terminate existing streams
-on logout, expiry or key rotation. Do not expose this incomplete deployment as
-secure; [#48](https://github.com/flashdim/tgstation-gateway/issues/48) tracks
-the remaining enforcement. The managed deployment without this overlay does
-not require the auth service and does not provide authenticated ownership.
+The optional `examples/compose.traefik.auth.yaml` overlay adds a Go
+authentication and streaming gateway. It is the only public route to managed
+player containers in this mode: Traefik sends player HTTP and WebSocket paths
+through the gateway, while players use a private deployment-specific network
+without direct Traefik routes. The gateway authenticates the host-only login
+cookie itself; ForwardAuth also protects the landing page. The deployment
+without this overlay does not provide authenticated ownership.
 
-Use a dedicated Docker network accessible only to Traefik, landing, auth and
-the managed players, and assign Traefik a stable address on that network.
+Configure a dedicated Docker network and a stable exact `GATEWAY_AUTH_PROXY_IP`
+for Traefik. Require HTTPS on all auth, stream and landing routers, and set a
+private random `GATEWAY_SELKIES_MASTER_SECRET` of at least 32 bytes.
 Backend HTTP traffic and the Docker API are privileged: do not attach
 untrusted containers, publish backend ports, or let players reach Docker or
-container addresses. The landing page still polls player occupancy directly
-and privately. The BYOND server must be reachable separately; if it shares
-the backend network it must also be trusted. Host and Docker administrators
-can bypass this boundary. Traefik must terminate HTTPS with a valid certificate
-and must not trust forwarded headers from untrusted clients (do not enable
-`forwardedHeaders.insecure`); explicitly restrict any trusted upstream proxy.
-Do not log request cookies, authorization headers, login bodies or identity
-headers in Traefik or upstream proxies.
+container addresses. Host and Docker administrators can bypass this boundary.
+Traefik must not trust forwarded headers from untrusted clients (do not enable
+`forwardedHeaders.insecure`); restrict any trusted upstream proxy explicitly.
+Do not log cookies, authorization headers, login bodies or identity headers.
+If the BYOND server shares the backend network, it must also be trusted.
 
 The overlay builds the manager locally from this checkout and uses the
-published auth image by default. To use a development or versioned auth image,
-set `GATEWAY_AUTH_IMAGE` to its GHCR tag. To build the auth image locally from
-the checkout instead, set `GATEWAY_AUTH_IMAGE=tgstation-gateway-auth:local`.
-Set
-`GATEWAY_TRAEFIK_NETWORK` to the dedicated network,
-`GATEWAY_AUTH_PROXY_IP` to Traefik's exact address on it, and the other
-variables required by the managed deployment above. Stop the previous manager
-and remove or stop its owned player containers before enabling the overlay, so
-no old unauthenticated routes remain during the transition. Then run:
+published auth image by default. Set `GATEWAY_AUTH_IMAGE` to a GHCR tag for a
+development/versioned image or to `tgstation-gateway-auth:local` for the local
+image. Stop the previous manager and remove or stop its owned player
+containers before enabling the overlay, so no old unauthenticated routes
+remain. Then run:
 
 ```sh
 docker compose -f examples/compose.traefik.yaml -f examples/compose.traefik.auth.yaml build manager
@@ -408,89 +402,64 @@ docker compose -f examples/compose.traefik.yaml -f examples/compose.traefik.auth
 docker compose -f examples/compose.traefik.yaml -f examples/compose.traefik.auth.yaml run --rm --no-deps auth issue
 ```
 
-Send each issued key to its client through a private channel; it is displayed
-once and cannot be recovered. The client signs in at `/_gateway/login` on the
-configured HTTPS origin. Each browser receives a separate 24-hour session;
-the same key maps to the same client ID. Keep the persistent `auth_data` volume
-private and back it up securely. Do not put keys in URLs, shell history,
-images, logs or browser application storage. An operator can replace a lost
-key without changing the client ID, or revoke a client:
+Set `GATEWAY_SELKIES_MASTER_SECRET` in the operator's secret environment
+before starting the stack. Send each issued login key to its client privately;
+it is displayed once and cannot be recovered. The client signs in at
+`/_gateway/login`. Each browser receives a separate 24-hour session; the same
+key maps to the same client ID. Keep the persistent `auth_data` volume private
+and back it up securely. Do not put keys in URLs, shell history, images, logs
+or browser application storage. An operator can replace a lost key or revoke
+a client:
 
 ```sh
 docker compose -f examples/compose.traefik.yaml -f examples/compose.traefik.auth.yaml run --rm --no-deps auth rotate CLIENT_ID
 docker compose -f examples/compose.traefik.yaml -f examples/compose.traefik.auth.yaml run --rm --no-deps auth revoke CLIENT_ID
 ```
 
-Rotation and revocation invalidate all of that client's browser sessions for
-new requests. Sign out at `/_gateway/logout` to invalidate only the current
-browser session. Existing
-streams are not fenced or disconnected by these operations. Login attempts
-are globally rate-limited, so an attacker can temporarily prevent sign-in;
-the auth service also caps concurrent handlers at 32 and closes connections
-after an absolute 10-second request deadline, including headers and body.
-Connections above the limit are closed, so saturation can temporarily deny
-verification as well. Apply additional operator-managed protections if needed.
-With the auth service unavailable, protected requests fail closed. Verify the
-login, both landing and player routes, WebSocket upgrades, forged identity
-headers, service failure and direct-origin restrictions in the actual
-deployment before use.
+Rotation and revocation invalidate all sessions for that client. Sign out at
+`/_gateway/logout` to invalidate only the current browser session. In each
+case, the gateway removes the affected grant, updates Selkies' token table and
+closes established streams. If it cannot confirm teardown within five seconds,
+the slot remains quarantined. With the gateway unavailable, protected routes
+fail closed. Login attempts are globally rate-limited, so temporary denial of
+sign-in is possible; apply additional operator-managed protections if needed.
 
-#### Ownership decision integration (not yet deployed)
+`GET /_gateway/ownership` reports each configured slot as `free`, `yours`,
+`occupied` or `unknown`. An origin-checked JSON `POST
+/slots/{account}/join` with `{"intent":"play"}` claims a free slot or reconnects
+its owner; `{"intent":"watch"}` returns a viewer role only for an occupied
+slot and never claims a free slot. `POST /slots/{account}/release` with `{}` is
+owner-only. The response exposes only the role and same-origin stream path.
+Grants bind the session, client, slot, role and lease generation.
 
-The authentication service contains an in-process ownership authority for the
-fixed slot mapping. It authenticates the existing browser session directly;
-slot names and incoming identity headers are not identities. An integrator must
-construct one `Ownership` from the same validated slot-to-path configuration
-used by the landing and player routes, and pass it to `Server`. The example
-deployment does not yet configure or route this authority. Its endpoints return
-`503` when no authority is installed; this is not a viewer security boundary.
+The gateway provisions opaque per-session Selkies secure-mode tokens and
+delivers them only on private upstream HTTP requests and WebSocket
+subprotocols. It ignores browser-supplied identity, role, authorization and
+Selkies token fields; denies unknown/admin API routes and viewer access to
+file, recording and other privileged operations; checks the upstream
+`AUTH_SUCCESS` role before exposing an upgraded stream; and counts only
+confirmed controller WebSockets. Selkies 2.2.1 enforces viewer input denial.
+Release, logout, session expiry and detected key rotation/revocation replace
+the slot token table, close tracked viewer and controller sockets, and keep the
+slot quarantined until the old path is confirmed closed. Gateway startup starts
+each slot quarantined and clears its Selkies token table before reopening
+claims.
 
-The authority starts with all slots quarantined and a new random epoch. A
-trusted streaming integration must fence **all** old grants and transports
-before calling `fenced_restart` with that epoch. On release it must fence the
-specific generation listed by `pending_fences` before calling
-`fenced_release`. Trusted presence and revocation code can inspect `lease` and
-quarantine an exact epoch and generation even when the owner can no longer
-authenticate. A streaming-boundary restart must first call `boundary_restart`
-to invalidate grants and quarantine every slot, then fence and confirm the new
-epoch. A failed or unconfirmed fence leaves the slot unavailable.
-Never invoke these methods from a browser or infer fencing from a Selkies
-token-table update. Run exactly one authority for a deployment: independent
-processes or replicas do not share ownership state. Restarting the authority or
-stream boundary requires fencing and a new epoch before claims resume.
+Selkies applies token-table changes asynchronously. The gateway therefore
+closes its own established connections and waits up to five seconds before
+releasing a slot; a successful token-table API response alone is not a fencing
+acknowledgment. Run one gateway instance per deployment. Player containers
+share the same desktop, BYOND account and persistent data across viewers and
+successive controllers, so this is intended only for a trusted group, not
+private per-user desktops or data.
 
-`ControllerPresence` is the in-process coordinator for a trusted streaming
-adapter. It counts only explicitly confirmed controller connections, supports
-multiple connection IDs, uses a 30-second connect/reconnect grace and expires
-an unclean connection after 15 seconds without a heartbeat. Its caller must
-invoke `sweep()` at least every five seconds and implement `fence_generation`
-and `fence_all`; it never frees a slot unless the adapter confirms fencing.
-Viewer connections are not recorded. A release request without this coordinator
-quarantines the lease and returns `503`, rather than treating an unavailable
-revocation boundary as a successful release.
-
-Once installed and safely routed through the trusted proxy, authenticated
-`GET /_gateway/ownership` returns per-slot `free`, `yours`, `occupied`, or
-`unknown` without other client IDs. An origin-checked JSON
-`POST /slots/{account}/join` with `{"intent":"play"}` claims or reconnects;
-`{"intent":"watch"}` never claims a free slot. An origin-checked JSON
-`POST /slots/{account}/release` with `{}` quarantines an owner's slot. The
-decision response contains only `role` and `stream_path`; server-side grants
-are bound to the browser session, slot and generation. Reads and other requests
-do not claim a slot. The role boundary must revalidate grants and session
-validity and fence streams on logout, rotation, revocation or loss of authority.
-
-The example deployment does not construct or connect `ControllerPresence` to a
-Selkies stream boundary. Selkies 2.2.1's secure mode supports controller/viewer
-tokens, but its WebSocket endpoint upgrades before validating the token and
-revocation reconciliation is asynchronous. A gateway must observe the
-post-upgrade authentication result and confirm established streams are closed;
-the token-table API response alone is not that confirmation. No such adapter or
-viewer input-denial path is deployed here. Until
-[#102](https://github.com/flashdim/tgstation-gateway/issues/102),
-[#103](https://github.com/flashdim/tgstation-gateway/issues/103), and the
-landing integration are completed and validated, do not enable this as
-authenticated gameplay or assume a viewer decision prevents control.
+Go and Docker/Traefik fixture tests exercise role assignment, forged
+credentials and URLs, privileged API denial, cross-slot isolation, WebSocket
+role verdicts and established-socket closure. These fixtures do not prove real
+game input behavior, media delivery, full BYOND gameplay or host security.
+Verify those separately before deployment; access controls beyond this
+single-host boundary and protection from host/Docker administrators remain
+operator responsibilities.
 
 #### Recovery and operator cleanup
 
