@@ -88,6 +88,27 @@ jobs:
           go test ./...
           python3 -m unittest discover -s tests -v
 
+  selkies-integration:
+    needs: [formatting, changes]
+    if: ${{ needs.changes.outputs.run-ci == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Test roles and fencing against pinned Selkies
+        run: |
+          set -euo pipefail
+          image=$(awk '$1 == "FROM" && $2 ~ /^ghcr.io\/selkies-project\/selkies-egl-desktop:/ {print $2}' Dockerfile)
+          if [[ ! "$image" =~ ^ghcr\.io/selkies-project/selkies-egl-desktop:[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]]; then
+            echo "Expected exactly one digest-pinned Selkies base image" >&2
+            exit 1
+          fi
+          GATEWAY_TEST_SELKIES_IMAGE="$image" python3 -m unittest discover -s tests -p test_selkie_gateway.py -v
+
   landing-screenshot:
     needs: unit-tests
     runs-on: ubuntu-24.04
