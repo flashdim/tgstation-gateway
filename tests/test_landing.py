@@ -703,6 +703,8 @@ const context = {
     ok: true, status: 200,
     json: async () => url === "/_gateway/ownership"
       ? JSON.parse(process.env.GATEWAY_TEST_OWNERSHIP || "{}")
+      : url === "/_gateway/occupancy"
+      ? Object.fromEntries(context.window.GATEWAY_SLOTS.map(slot => [slot.account, slot.in_use ?? null]))
       : context.window.GATEWAY_SLOTS,
   }),
   AbortSignal: {timeout: () => ({})},
@@ -911,7 +913,7 @@ class Element {
 const list = new Element("div"), error = new Element("p"), timers = [], calls = [], navigations = [];
 const slots = [1, 2, 3, 4].map(n => ({account: `player${n}`, url: `/player${n}/`, in_use: true}));
 let ownership = {player1: "free", player2: "yours", player3: "occupied", player4: "unknown"};
-let occupancy = slots;
+let occupancy = Object.fromEntries(slots.map(slot => [slot.account, slot.in_use]));
 let joinResult = {role: "controller", stream_path: "/player1/"};
 let joinStatus = 200, ownershipStatus = 200, occupancyFails = false;
 let pendingJoin;
@@ -927,7 +929,7 @@ const context = {
     if (url === "/_gateway/ownership") {
       return {ok: ownershipStatus === 200, status: ownershipStatus, json: async () => ownership};
     }
-    if (url === "slots.json") {
+    if (url === "/_gateway/occupancy") {
       if (occupancyFails) throw Error("offline");
       return {ok: true, json: async () => occupancy};
     }
@@ -941,10 +943,11 @@ const labels = index => cards.map(card => card.children[1].children[index].textC
 const refresh = async () => { await timers.shift()(); };
 const join = async index => cards[index].click();
 setImmediate(() => (async () => {
-  assert.deepEqual(calls.map(call => call[0]), ["/_gateway/ownership", "slots.json"]);
+  assert.deepEqual(calls.map(call => call[0]), ["/_gateway/ownership", "/_gateway/occupancy"]);
   assert.deepEqual(labels(0), Array(4).fill("SLOT [IN USE]"));
   assert.deepEqual(labels(3), ["Play", "Reconnect", "Watch", "Unavailable"]);
   assert.deepEqual(cards.map(card => card.disabled), [false, false, false, true]);
+  assert.equal(calls[1][1].credentials, "same-origin");
   assert.ok(cards.every(card => card.tag === "button" && !card.href));
   await join(3);
   assert.equal(calls.length, 2);
@@ -970,8 +973,15 @@ setImmediate(() => (async () => {
   await refresh();
   assert.deepEqual(labels(0), Array(4).fill("SLOT [UNKNOWN]"));
   assert.deepEqual(labels(3), ["Play", "Reconnect", "Watch", "Unavailable"]);
-  ownershipStatus = 503;
   occupancyFails = false;
+  occupancy = {player1: false, player2: true, player3: null};
+  await refresh();
+  assert.deepEqual(labels(0), ["SLOT [OPEN]", "SLOT [IN USE]", "SLOT [UNKNOWN]", "SLOT [UNKNOWN]"]);
+  occupancy = {player1: "invalid"};
+  await refresh();
+  assert.deepEqual(labels(0), Array(4).fill("SLOT [UNKNOWN]"));
+  ownershipStatus = 503;
+  occupancy = Object.fromEntries(slots.map(slot => [slot.account, slot.in_use]));
   await refresh();
   assert.deepEqual(labels(0), Array(4).fill("SLOT [IN USE]"));
   assert.ok(cards.every(card => card.disabled));

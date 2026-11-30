@@ -162,20 +162,29 @@
     };
     const refreshOccupancy = async () => {
       try {
-        const response = await fetch("slots.json", {
+        const response = await fetch(window.GATEWAY_AUTH_ENABLED ? "/_gateway/occupancy" : "slots.json", {
+          credentials: "same-origin",
           cache: "no-store",
           signal: AbortSignal.timeout(4000),
         });
         if (!response.ok) throw new Error("Slot status unavailable");
         const snapshot = await response.json();
-        if (!Array.isArray(snapshot)) throw new Error("Invalid slot status");
         const occupancy = new Map();
-        for (const slot of snapshot) {
-          if (!slot || typeof slot.account !== "string" ||
-              (slot.in_use !== null && typeof slot.in_use !== "boolean")) {
+        if (window.GATEWAY_AUTH_ENABLED) {
+          if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot) ||
+              Object.values(snapshot).some(value => value !== null && typeof value !== "boolean")) {
             throw new Error("Invalid slot status");
           }
-          occupancy.set(slot.account, slot.in_use);
+          for (const [account, value] of Object.entries(snapshot)) occupancy.set(account, value);
+        } else {
+          if (!Array.isArray(snapshot)) throw new Error("Invalid slot status");
+          for (const slot of snapshot) {
+            if (!slot || typeof slot.account !== "string" ||
+                (slot.in_use !== null && typeof slot.in_use !== "boolean")) {
+              throw new Error("Invalid slot status");
+            }
+            occupancy.set(slot.account, slot.in_use);
+          }
         }
         for (const [account, update] of updates) update.updateOccupancy(occupancy.get(account));
       } catch {

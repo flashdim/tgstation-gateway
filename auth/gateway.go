@@ -24,12 +24,14 @@ import (
 )
 
 const (
-	sessionCookie = "__Host-gateway_session"
-	maxBody       = 1024
-	fenceWindow   = 5 * time.Second
-	connectGrace  = 30 * time.Second
-	pingInterval  = 5 * time.Second
-	pongTimeout   = 15 * time.Second
+	sessionCookie     = "__Host-gateway_session"
+	maxBody           = 1024
+	fenceWindow       = 5 * time.Second
+	connectGrace      = 30 * time.Second
+	pingInterval      = 5 * time.Second
+	pongTimeout       = 15 * time.Second
+	occupancyInterval = 5 * time.Second
+	occupancyMaxAge   = 30 * time.Second
 )
 
 var slotNamePattern = regexp.MustCompile(`^LGplayer[0-9]{2}$`)
@@ -79,6 +81,9 @@ type playerSlot struct {
 	grants           map[string]*streamGrant
 	connections      map[*websocket.Conn]*streamGrant
 	pendingTokens    map[string]struct{}
+	occupancyMu      sync.Mutex
+	occupancy        *bool
+	occupancyUpdated time.Time
 }
 
 type gateway struct {
@@ -181,6 +186,7 @@ func (g *gateway) handler() http.Handler {
 	mux.HandleFunc("/_gateway/logout", g.logout)
 	mux.HandleFunc("/_gateway/verify", g.verify)
 	mux.HandleFunc("/_gateway/ownership", g.ownership)
+	mux.HandleFunc("/_gateway/occupancy", g.occupancy)
 	mux.HandleFunc("/_gateway/slots/", g.slotAction)
 	mux.HandleFunc("/slots/", g.slotAction)
 	mux.HandleFunc("/", g.player)
@@ -340,6 +346,28 @@ func (g *gateway) ownership(w http.ResponseWriter, r *http.Request) {
 			result[name] = "occupied"
 		}
 		slot.mu.Unlock()
+	}
+	g.respondJSON(w, http.StatusOK, result)
+}
+
+func (g *gateway) occupancy(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if _, ok := g.identity(r); !ok {
+		g.respondJSON(w, http.StatusUnauthorized, nil)
+		return
+	}
+	result := make(map[string]*bool, len(g.slots))
+	for name, slot := range g.slots {
+		slot.occupancyMu.Lock()
+		if time.Since(slot.occupancyUpdated) <= occupancyMaxAge {
+			result[name] = slot.occupancy
+		} else {
+			result[name] = nil
+		}
+		slot.occupancyMu.Unlock()
 	}
 	g.respondJSON(w, http.StatusOK, result)
 }
@@ -771,41 +799,50 @@ func (g *gateway) waitForTokenRevocation(slot *playerSlot, deadline time.Time) b
 	return len(slot.pendingTokens) == 0
 }
 
-func (g *gateway) selkiesSessionsEmpty(ctx context.Context, slot *playerSlot) bool {
+func (g *gateway) selkiesOccupancy(ctx context.Context, slot *playerSlot) (bool, error) {
 	endpoint := *slot.upstream
 	endpoint.Path = slot.prefix + "api/sessions"
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
-		return false
+		return false, err
 	}
 	request.Header.Set("Authorization", "Bearer "+slot.masterToken)
 	response, err := g.http.Do(request)
 	if err != nil {
-		return false
+		return false, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return false
+		return false, fmt.Errorf("Selkies sessions returned %s", response.Status)
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, 64*1024+1))
-	if err != nil || len(data) > 64*1024 {
-		return false
+	if err != nil {
+		return false, err
+	}
+	if len(data) > 64*1024 {
+		return false, errors.New("Selkies sessions response too large")
 	}
 	var payload struct {
 		Sessions []json.RawMessage `json:"sessions"`
 	}
 	if json.Unmarshal(data, &payload) != nil || payload.Sessions == nil {
-		return false
+		return false, errors.New("invalid Selkies sessions response")
 	}
-	return len(payload.Sessions) == 0
+	for _, session := range payload.Sessions {
+		var item map[string]json.RawMessage
+		if json.Unmarshal(session, &item) != nil || item == nil {
+			return false, errors.New("invalid Selkies session")
+		}
+	}
+	return len(payload.Sessions) > 0, nil
 }
 
 func (g *gateway) waitForSelkiesSessionsEmpty(slot *playerSlot, deadline time.Time) bool {
 	for time.Now().Before(deadline) {
 		ctx, cancel := context.WithTimeout(context.Background(), min(time.Second, time.Until(deadline)))
-		empty := g.selkiesSessionsEmpty(ctx, slot)
+		occupied, err := g.selkiesOccupancy(ctx, slot)
 		cancel()
-		if empty {
+		if err == nil && !occupied {
 			return true
 		}
 		time.Sleep(min(100*time.Millisecond, time.Until(deadline)))
@@ -1307,6 +1344,39 @@ func (g *gateway) publishRecheckFailure() {
 
 func (g *gateway) run() {
 	go g.sweep()
+	go g.monitorOccupancy()
+}
+
+func (g *gateway) monitorOccupancy() {
+	for {
+		g.refreshOccupancy()
+		time.Sleep(occupancyInterval)
+	}
+}
+
+func (g *gateway) refreshOccupancy() {
+	var wait sync.WaitGroup
+	limit := make(chan struct{}, 16)
+	for _, slot := range g.slots {
+		wait.Add(1)
+		go func(slot *playerSlot) {
+			defer wait.Done()
+			limit <- struct{}{}
+			defer func() { <-limit }()
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			occupied, err := g.selkiesOccupancy(ctx, slot)
+			slot.occupancyMu.Lock()
+			if err != nil {
+				slot.occupancy = nil
+			} else {
+				slot.occupancy = &occupied
+			}
+			slot.occupancyUpdated = time.Now()
+			slot.occupancyMu.Unlock()
+		}(slot)
+	}
+	wait.Wait()
 }
 
 func parsePort(value string) (int, error) {
