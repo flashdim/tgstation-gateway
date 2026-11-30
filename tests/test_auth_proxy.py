@@ -116,7 +116,7 @@ class AuthProxyTest(unittest.TestCase):
             "GATEWAY_SELKIES_MASTER_SECRET": MASTER_SECRET,
             "GATEWAY_LANDING_IMAGE": os.environ["GATEWAY_TEST_BACKEND_IMAGE"],
             "GATEWAY_AUTH_IMAGE": f"{self.project}-auth:fixture",
-            "GATEWAY_IMAGE": os.environ["GATEWAY_TEST_BACKEND_IMAGE"],
+            "GATEWAY_PLAYER_IMAGE": os.environ["GATEWAY_TEST_BACKEND_IMAGE"],
             "GATEWAY_IMAGE_POLICY": "local",
             "GATEWAY_SLOT_COUNT": "1",
             "GATEWAY_CLIENT_AUTH": "true",
