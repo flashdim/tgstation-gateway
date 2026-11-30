@@ -249,7 +249,7 @@ func (f *gatewayFixture) request(t *testing.T, client *http.Client, cookie, meth
 func (f *gatewayFixture) join(t *testing.T, client *http.Client, cookie, slot, intent string) (int, map[string]string) {
 	t.Helper()
 	body := strings.NewReader(fmt.Sprintf(`{"intent":%q}`, intent))
-	response := f.request(t, client, cookie, http.MethodPost, "/slots/"+slot+"/join", body)
+	response := f.request(t, client, cookie, http.MethodPost, "/_gateway/slots/"+slot+"/join", body)
 	defer response.Body.Close()
 	var result map[string]string
 	_ = json.NewDecoder(response.Body).Decode(&result)

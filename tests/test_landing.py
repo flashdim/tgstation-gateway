@@ -950,7 +950,7 @@ setImmediate(() => (async () => {
   assert.equal(calls.length, 2);
 
   await join(0);
-  assert.equal(calls[2][0], "/slots/player1/join");
+  assert.equal(calls[2][0], "/_gateway/slots/player1/join");
   assert.equal(calls[2][1].method, "POST");
   assert.equal(calls[2][1].credentials, "same-origin");
   assert.equal(calls[2][1].headers["Content-Type"], "application/json");
@@ -1002,7 +1002,7 @@ setImmediate(() => (async () => {
   joinResult = {role: "viewer", stream_path: "/player3/"};
   const first = join(2);
   await join(2);
-  assert.equal(calls.filter(call => call[0] === "/slots/player3/join").length, 4);
+  assert.equal(calls.filter(call => call[0] === "/_gateway/slots/player3/join").length, 4);
   assert.equal(cards[2].disabled, true);
   release();
   await first;

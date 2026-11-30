@@ -181,6 +181,7 @@ func (g *gateway) handler() http.Handler {
 	mux.HandleFunc("/_gateway/logout", g.logout)
 	mux.HandleFunc("/_gateway/verify", g.verify)
 	mux.HandleFunc("/_gateway/ownership", g.ownership)
+	mux.HandleFunc("/_gateway/slots/", g.slotAction)
 	mux.HandleFunc("/slots/", g.slotAction)
 	mux.HandleFunc("/", g.player)
 	return g.trustedProxy(mux)
@@ -345,6 +346,9 @@ func (g *gateway) ownership(w http.ResponseWriter, r *http.Request) {
 
 func (g *gateway) slotAction(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if len(parts) == 4 && parts[0] == "_gateway" && parts[1] == "slots" {
+		parts = parts[1:]
+	}
 	if len(parts) != 3 || parts[0] != "slots" || !slotNamePattern.MatchString(parts[1]) {
 		http.NotFound(w, r)
 		return
