@@ -30,6 +30,7 @@ class ComposeTest(unittest.TestCase):
             "GATEWAY_SELKIES_MASTER_SECRET": "k" * 48,
             "DRI_RENDER_GID": "",
         }
+        self.env.pop("GATEWAY_PLAYER_IMAGE", None)
 
     def test_compose_uses_one_manager_and_no_static_players(self):
         self.env.update(
@@ -59,6 +60,10 @@ class ComposeTest(unittest.TestCase):
         self.assertEqual(
             services["manager"]["image"],
             "ghcr.io/flashdim/tgstation-gateway-manager:latest",
+        )
+        self.assertEqual(
+            services["manager"]["environment"]["GATEWAY_PLAYER_IMAGE"],
+            "ghcr.io/flashdim/tgstation-gateway-player:latest",
         )
         self.assertNotIn("build", services["manager"])
         self.assertEqual(config["networks"]["edge"]["name"], "public")
@@ -418,7 +423,7 @@ class ComposeTest(unittest.TestCase):
                         "PATH": f"{root}:{os.environ['PATH']}",
                         "EVENTS": str(events),
                         "GATEWAY_SLOT_COUNT": "1",
-                        "GATEWAY_IMAGE": "private.example/player:local",
+                        "GATEWAY_PLAYER_IMAGE": "private.example/player:local",
                         "FAIL_PULL": fail_pull,
                         "MISSING_IMAGE": missing,
                     }
@@ -1076,7 +1081,7 @@ ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("FIXTURE_PORT", "8080"))), Ha
                 ["docker", "port", registry, "5000/tcp"], env=env, text=True
             ).strip()
             fixture_image = f"{address}/{project}-fixture:latest"
-            env["GATEWAY_IMAGE"] = fixture_image
+            env["GATEWAY_PLAYER_IMAGE"] = fixture_image
             for _ in range(100):
                 try:
                     with urllib.request.urlopen(f"http://{address}/v2/", timeout=1):

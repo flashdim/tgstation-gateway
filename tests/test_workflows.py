@@ -36,9 +36,22 @@ class WorkflowTest(unittest.TestCase):
                 self.assertIn("tests/check-wine-runtime.sh", workflow)
                 self.assertIn(f"docker tag tgstation-gateway-player:{tag}", workflow)
                 if filename == "publish.yml":
+                    self.assertIn(
+                        "images: ghcr.io/${{ github.repository }}-player", workflow
+                    )
                     self.assertLess(
                         workflow.index("tests/check-wine-runtime.sh"),
                         workflow.index(f"docker tag tgstation-gateway-player:{tag}"),
+                    )
+                else:
+                    publish_step = workflow[
+                        workflow.index(
+                            "name: Publish development image"
+                        ) : workflow.index("name: Validate managed Compose example")
+                    ]
+                    self.assertIn(
+                        "IMAGE: ghcr.io/${{ github.repository }}-player:",
+                        publish_step,
                     )
 
     def test_ci_unit_tests_and_image_run_independently_after_formatting(self):

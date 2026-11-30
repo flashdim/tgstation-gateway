@@ -30,7 +30,8 @@ The player image (`image` job), landing image (`landing-image` job), auth image
 and tested in separate jobs
 that run in parallel after formatting; a failure in one does not cancel the
 others. Compose validation runs in the player job. The same development tags
-are published for `ghcr.io/<owner>/<repository>-landing`, `ghcr.io/<owner>/<repository>-auth` and
+are published for `ghcr.io/<owner>/<repository>-player`,
+`ghcr.io/<owner>/<repository>-landing`, `ghcr.io/<owner>/<repository>-auth` and
 `ghcr.io/<owner>/<repository>-manager`. CI publishes the development manager
 image before its integration test, so a development tag can point to an image
 that fails validation. The auth image is smoke-tested by issuing a temporary
