@@ -90,7 +90,7 @@ class SmokeContainerTest(unittest.TestCase):
         commands = self.log.read_text().splitlines()
         self.assertEqual(
             commands[0],
-            "run -d --init --security-opt seccomp=examples/seccomp.json "
+            "run -d --init --security-opt seccomp=manager/seccomp.json "
             "--shm-size=6g -p 127.0.0.1::8080 -e SELKIES_WAYLAND=false example:ci",
         )
         self.assertIn("exec test-container s6-svc -d /etc/service/byond", commands)

@@ -3,9 +3,9 @@
 For pull requests, `ci.yml` compares the checked-out merge result with the
 current base commit. For pushes to main it compares the previous and new
 commits, covering the whole push rather than just its final commit. Changes
-under `container/`, `landing/`, `auth/`, `examples/` or `tests/`, the root Dockerfile
-or `.dockerignore`, the pre-commit configuration, or either workflow run the
-full CI pipeline. These conservative paths also cover validation and build
+under `player/`, `manager/`, `landing/`, `auth/` or `tests/`, the root Compose
+files, `.dockerignore`, the pre-commit configuration, or either workflow run
+the full CI pipeline. These conservative paths also cover validation and build
 configuration changes. Update them when image inputs or validation move.
 Other changes, such as documentation-only changes, leave the formatting job
 successful and the remaining jobs skipped (which GitHub treats as successful
@@ -93,7 +93,7 @@ CI does not enter credentials or authenticate real accounts.
 
 CI and release workflows separately cache the checksum-pinned Proton Wine
 archive and clean build-time Wine prefix. The archive cache key uses
-`container/wine-proton.env`; the runner and image build verify its SHA-256.
+`player/container/wine-proton.env`; the runner and image build verify its SHA-256.
 Delete the corresponding `wine-download-v1-...` cache to refresh it. The
 versioned prefix key includes the Dockerfile, Proton pin and installer inputs.
 Prefixes carry a Proton-version marker so runtimes cannot be mixed. Delete the

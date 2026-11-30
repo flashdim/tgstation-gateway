@@ -36,7 +36,7 @@ RUN set -eu; \
     apt-get clean; rm -rf /var/lib/apt/lists/*; \
     selkies-privileged-files restore
 
-COPY container/download-wine.sh container/wine-proton.env /tmp/wine-download/
+COPY player/container/download-wine.sh player/container/wine-proton.env /tmp/wine-download/
 RUN --mount=type=bind,from=wine-download-cache,target=/tmp/wine-download-cache \
     set -eu; \
     if [ -f /tmp/wine-download-cache/wine-proton.tar.xz ]; then \
@@ -98,7 +98,7 @@ RUN curl -fsSL --retry 3 \
     echo '672a1ff4442e8691a3ffc0e6860137e201a1d1227e9b3044245f1731e9e9837e  /usr/local/bin/winetricks' | sha256sum -c - && \
     chmod 755 /usr/local/bin/winetricks
 
-COPY --chmod=755 container/install-client.sh /usr/local/bin/install-client
+COPY --chmod=755 player/container/install-client.sh /usr/local/bin/install-client
 
 USER 1000
 ARG SELKIES_WAYLAND=true
@@ -145,8 +145,8 @@ RUN --mount=type=bind,from=wine-prefix-cache,target=/tmp/wine-prefix-cache \
     fi && \
     printf '%s\n' "$WINE_PROTON_VERSION" > "$WINEPREFIX/.gateway-proton-version"
 
-COPY --chmod=755 container/install-byond.sh /usr/local/bin/install-byond
-COPY --chmod=755 container/install-graphics.sh /usr/local/bin/install-graphics
+COPY --chmod=755 player/container/install-byond.sh /usr/local/bin/install-byond
+COPY --chmod=755 player/container/install-graphics.sh /usr/local/bin/install-graphics
 ARG BYOND_VERSION=516.1689
 ARG BYOND_SHA256=""
 ENV BYOND_VERSION=${BYOND_VERSION}
@@ -158,20 +158,20 @@ USER root
 RUN install -d -o 1000 -g 1000 /etc/service/byond /etc/service/byond-connect && \
     install -d -o 1000 -g 1000 /home/ubuntu/.local/share && \
     install -d -o 1000 -g 1000 -m 1777 /tmp/.X11-unix
-COPY --chown=1000:1000 --chmod=755 container/run-client.sh /etc/service/byond/run
-COPY --chown=1000:1000 --chmod=755 container/run-game-connection.sh /etc/service/byond-connect/run
-COPY --chmod=755 container/connect-on-selkies.py /usr/local/bin/connect-on-selkies.py
-COPY --chmod=755 container/byond-game.sh /usr/local/bin/byond-game.sh
-COPY --chmod=755 container/byond-key-check.py /usr/local/bin/byond-key-check.py
-COPY --chmod=755 container/publish-xwayland-env.sh /usr/local/bin/publish-xwayland-env
-COPY --chmod=644 container/byond-xwayland.desktop /etc/xdg/autostart/byond-xwayland.desktop
-COPY --chmod=755 container/configure-plasma.sh /usr/local/bin/configure-plasma
-COPY --chmod=755 container/x11-tray-ready.py /usr/local/bin/x11-tray-ready.py
-COPY --chmod=644 container/plasma-layout.js /usr/local/share/plasma-layout.js
-COPY --chmod=644 container/reset-session.desktop /usr/share/applications/reset-session.desktop
-COPY --chmod=755 container/reset-session.sh /usr/local/bin/reset-session
-COPY --chmod=644 container/configure-plasma.desktop /etc/xdg/autostart/configure-plasma.desktop
-COPY --chmod=644 container/plasma-default-layout.js /usr/share/plasma/look-and-feel/org.kde.breezedark.desktop/contents/layouts/org.kde.plasma.desktop-layout.js
+COPY --chown=1000:1000 --chmod=755 player/container/run-client.sh /etc/service/byond/run
+COPY --chown=1000:1000 --chmod=755 player/container/run-game-connection.sh /etc/service/byond-connect/run
+COPY --chmod=755 player/container/connect-on-selkies.py /usr/local/bin/connect-on-selkies.py
+COPY --chmod=755 player/container/byond-game.sh /usr/local/bin/byond-game.sh
+COPY --chmod=755 player/container/byond-key-check.py /usr/local/bin/byond-key-check.py
+COPY --chmod=755 player/container/publish-xwayland-env.sh /usr/local/bin/publish-xwayland-env
+COPY --chmod=644 player/container/byond-xwayland.desktop /etc/xdg/autostart/byond-xwayland.desktop
+COPY --chmod=755 player/container/configure-plasma.sh /usr/local/bin/configure-plasma
+COPY --chmod=755 player/container/x11-tray-ready.py /usr/local/bin/x11-tray-ready.py
+COPY --chmod=644 player/container/plasma-layout.js /usr/local/share/plasma-layout.js
+COPY --chmod=644 player/container/reset-session.desktop /usr/share/applications/reset-session.desktop
+COPY --chmod=755 player/container/reset-session.sh /usr/local/bin/reset-session
+COPY --chmod=644 player/container/configure-plasma.desktop /etc/xdg/autostart/configure-plasma.desktop
+COPY --chmod=644 player/container/plasma-default-layout.js /usr/share/plasma/look-and-feel/org.kde.breezedark.desktop/contents/layouts/org.kde.plasma.desktop-layout.js
 RUN set -eu; \
     kwriteconfig6 --file /etc/xdg/kdeglobals --group KDE --key LookAndFeelPackage org.kde.breezedark.desktop; \
     kwriteconfig6 --file /etc/xdg/kdeglobals --group General --key ColorScheme BreezeDark; \
@@ -183,7 +183,7 @@ RUN set -eu; \
     install -d -o root -g root -m 755 /usr/share/tgstation-gateway/wallpapers
 COPY --chmod=644 landing/assets/wallpapers/ /usr/share/tgstation-gateway/wallpapers/
 COPY --chmod=644 landing/assets/ATTRIBUTION.md /usr/share/tgstation-gateway/wallpaper-attribution.md
-COPY --chmod=755 container/healthcheck.sh /usr/local/bin/healthcheck
+COPY --chmod=755 player/container/healthcheck.sh /usr/local/bin/healthcheck
 USER 1000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \

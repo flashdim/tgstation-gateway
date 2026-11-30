@@ -73,7 +73,7 @@ class InstallGraphicsTest(unittest.TestCase):
 
     def install(self, **extra_env):
         return subprocess.run(
-            ["sh", str(ROOT / "container/install-graphics.sh")],
+            ["sh", str(ROOT / "player/container/install-graphics.sh")],
             env={
                 **os.environ,
                 "WINEPREFIX": str(self.prefix),

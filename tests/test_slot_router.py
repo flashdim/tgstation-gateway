@@ -11,7 +11,7 @@ import uuid
 
 
 ROOT = Path(__file__).resolve().parents[1]
-COMPOSE = ROOT / "examples/compose.traefik.yaml"
+COMPOSE = ROOT / "compose.yaml"
 
 
 class ComposeTest(unittest.TestCase):
@@ -107,7 +107,7 @@ class ComposeTest(unittest.TestCase):
             self.assertIn(key, result.stderr)
 
     def test_auth_overlay_requires_proxy_and_protects_landing(self):
-        overlay = ROOT / "examples/compose.traefik.auth.yaml"
+        overlay = ROOT / "compose.auth.yaml"
         command = [
             "docker",
             "compose",
@@ -136,9 +136,7 @@ class ComposeTest(unittest.TestCase):
         )
         self.assertEqual(manager["image"], "tgstation-gateway-auth-manager:local")
         self.assertEqual(manager["pull_policy"], "build")
-        self.assertTrue(
-            manager["build"]["dockerfile"].endswith("examples/manager.Dockerfile")
-        )
+        self.assertTrue(manager["build"]["dockerfile"].endswith("manager/Dockerfile"))
         self.assertEqual(
             landing["labels"]["traefik.http.routers.gatewaytest-landing.middlewares"],
             "gatewaytest-auth-sanitize@docker,gatewaytest-auth@docker,gatewaytest-landing-sanitize",
@@ -172,6 +170,7 @@ class ComposeTest(unittest.TestCase):
         self.assertEqual(
             config["networks"]["gateway_backend"]["name"], "gatewaytest-backend"
         )
+        self.assertEqual(set(landing["networks"]), {"edge", "gateway_backend"})
         self.assertIn("gateway_backend", auth["networks"])
 
     def test_manager_compose_selkies_defaults_and_overrides(self):
@@ -215,7 +214,7 @@ class ComposeTest(unittest.TestCase):
     def check_manager_selkies_environment(self, image=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            script = (ROOT / "examples/slot-manager.sh").read_text()
+            script = (ROOT / "manager/slot-manager.sh").read_text()
             script = script.replace(
                 "/run/gateway-lock/manager.lock", str(root / "lock")
             )
@@ -336,7 +335,7 @@ class ComposeTest(unittest.TestCase):
                 "-f",
                 str(COMPOSE),
                 "-f",
-                str(ROOT / "examples/compose.traefik.gpu.yaml"),
+                str(ROOT / "manager/compose.gpu.yaml"),
                 "config",
                 "--format",
                 "json",
@@ -370,7 +369,7 @@ class ComposeTest(unittest.TestCase):
             ("GATEWAY_IMAGE_POLICY", "invalid"),
         ):
             result = subprocess.run(
-                ["sh", str(ROOT / "examples/slot-manager.sh")],
+                ["sh", str(ROOT / "manager/slot-manager.sh")],
                 env={**self.env, key: value},
                 capture_output=True,
                 text=True,
@@ -381,7 +380,7 @@ class ComposeTest(unittest.TestCase):
     def test_manager_image_policy(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            script = (ROOT / "examples/slot-manager.sh").read_text()
+            script = (ROOT / "manager/slot-manager.sh").read_text()
             script = script.replace(
                 "/run/gateway-lock/manager.lock", str(root / "lock")
             )
@@ -457,7 +456,7 @@ class ComposeTest(unittest.TestCase):
                         )
 
     def test_documents_migration_retries_and_does_not_restore_stale_data(self):
-        manager = (ROOT / "examples/slot-manager.sh").read_text()
+        manager = (ROOT / "manager/slot-manager.sh").read_text()
         script = manager.split('"$@" "$image_id" -ec \'', 1)[1].split(
             "' >/dev/null", 1
         )[0]
@@ -505,7 +504,7 @@ class ComposeTest(unittest.TestCase):
     def test_manager_recreates_players_on_startup_preserving_volumes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            script = (ROOT / "examples/slot-manager.sh").read_text()
+            script = (ROOT / "manager/slot-manager.sh").read_text()
             script = script.replace(
                 "/run/gateway-lock/manager.lock", str(root / "lock")
             )
@@ -666,7 +665,7 @@ class ComposeTest(unittest.TestCase):
     def test_manager_preflights_and_resumes_interrupted_startup(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            script = (ROOT / "examples/slot-manager.sh").read_text()
+            script = (ROOT / "manager/slot-manager.sh").read_text()
             script = script.replace(
                 "/run/gateway-lock/manager.lock", str(root / "lock")
             )
@@ -789,7 +788,7 @@ class ComposeTest(unittest.TestCase):
     def test_manager_gpu_arguments_and_settings(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            script = (ROOT / "examples/slot-manager.sh").read_text()
+            script = (ROOT / "manager/slot-manager.sh").read_text()
             script = script.replace(
                 "/run/gateway-lock/manager.lock", str(root / "lock")
             )
@@ -909,7 +908,7 @@ class DocumentsMigrationDockerTest(unittest.TestCase):
         legacy = f"gateway-migration-{uuid.uuid4().hex}"
         target = f"{legacy}-target"
         script = (
-            (ROOT / "examples/slot-manager.sh")
+            (ROOT / "manager/slot-manager.sh")
             .read_text()
             .split('"$@" "$image_id" -ec \'', 1)[1]
             .split("' >/dev/null", 1)[0]

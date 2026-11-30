@@ -464,6 +464,7 @@ setImmediate(async () => {
         )
         served = {path.name for path in LANDING.iterdir() if path.suffix != ".pyc"} - {
             "Dockerfile",
+            "README.md",
             "server.py",
             "sessions.py",
             "manager.py",

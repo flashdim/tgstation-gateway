@@ -71,7 +71,7 @@ class WineRuntimeTest(unittest.TestCase):
             path.write_text(f"#!/bin/sh\n{body}\n")
             path.chmod(0o755)
 
-        dockerfile = (ROOT / "Dockerfile").read_text()
+        dockerfile = (ROOT / "player/Dockerfile").read_text()
         check_block = re.search(
             r"# Build-time gate.*?\nRUN (set -eu;.*?)(?:\n\n)", dockerfile, re.S
         )[1]
@@ -115,7 +115,7 @@ class WineRuntimeTest(unittest.TestCase):
         self.assertIn(str(self.runtime / "bin/wineserver"), checked)
 
     def test_requires_all_ubuntu_wine_packages_at_pinned_version(self):
-        dockerfile = (ROOT / "Dockerfile").read_text()
+        dockerfile = (ROOT / "player/Dockerfile").read_text()
         self.assertIn(f"ARG WINE_PACKAGE_VERSION={PACKAGE_VERSION}", dockerfile)
         self.assertIn('"wine=$WINE_PACKAGE_VERSION"', dockerfile)
         self.assertIn('"wine32:i386=$WINE_PACKAGE_VERSION"', dockerfile)
@@ -127,9 +127,9 @@ class WineRuntimeTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
 
     def test_requires_checksum_pinned_proton_runtime(self):
-        dockerfile = (ROOT / "Dockerfile").read_text()
-        pin = (ROOT / "container/wine-proton.env").read_text()
-        downloader = (ROOT / "container/download-wine.sh").read_text()
+        dockerfile = (ROOT / "player/Dockerfile").read_text()
+        pin = (ROOT / "player/container/wine-proton.env").read_text()
+        downloader = (ROOT / "player/container/download-wine.sh").read_text()
         self.assertIn(f"WINE_PROTON_VERSION={PROTON_VERSION}", pin)
         self.assertRegex(pin, r"WINE_PROTON_SHA256=[0-9a-f]{64}")
         self.assertIn("sha256sum -c -", downloader)
@@ -143,7 +143,7 @@ class WineRuntimeTest(unittest.TestCase):
         script_dir = self.root / "download"
         script_dir.mkdir()
         script = script_dir / "download-wine.sh"
-        script.write_text((ROOT / "container/download-wine.sh").read_text())
+        script.write_text((ROOT / "player/container/download-wine.sh").read_text())
         (script_dir / "wine-proton.env").write_text(
             "WINE_PROTON_VERSION=test\n"
             f"WINE_PROTON_SHA256={hashlib.sha256(content).hexdigest()}\n"

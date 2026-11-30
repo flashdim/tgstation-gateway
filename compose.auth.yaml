@@ -2,6 +2,7 @@ services:
   landing:
     labels:
       - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-landing.middlewares=${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize@docker,${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth@docker,${GATEWAY_DEPLOYMENT_ID:-tgportals}-landing-sanitize
+    networks: [edge, gateway_backend]
     environment:
       GATEWAY_CLIENT_AUTH: "true"
 
@@ -9,8 +10,8 @@ services:
     image: tgstation-gateway-auth-manager:local
     pull_policy: build
     build:
-      context: ..
-      dockerfile: examples/manager.Dockerfile
+      context: .
+      dockerfile: manager/Dockerfile
     environment:
       GATEWAY_CLIENT_AUTH: "true"
       GATEWAY_PLAYER_NETWORK: ${GATEWAY_DEPLOYMENT_ID:-tgportals}-backend
@@ -18,7 +19,7 @@ services:
 
   auth:
     build:
-      context: ..
+      context: .
       dockerfile: auth/Dockerfile
     image: ${GATEWAY_AUTH_IMAGE:-ghcr.io/flashdim/tgstation-gateway-auth:latest}
     command: ["serve"]

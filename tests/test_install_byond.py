@@ -45,7 +45,7 @@ class InstallByondTest(unittest.TestCase):
         if base_url is not None:
             env["BYOND_DOWNLOAD_BASE_URL"] = base_url
         return subprocess.run(
-            ["sh", str(ROOT / "container/install-byond.sh")],
+            ["sh", str(ROOT / "player/container/install-byond.sh")],
             env=env,
             capture_output=True,
             text=True,
@@ -67,7 +67,9 @@ class InstallByondTest(unittest.TestCase):
 
     def test_default_version_matches_dockerfile_and_mirror_url(self):
         self.make_archive()
-        self.assertIn("ARG BYOND_VERSION=516.1689\n", (ROOT / "Dockerfile").read_text())
+        self.assertIn(
+            "ARG BYOND_VERSION=516.1689\n", (ROOT / "player/Dockerfile").read_text()
+        )
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(

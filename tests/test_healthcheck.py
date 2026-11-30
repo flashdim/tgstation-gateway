@@ -55,7 +55,7 @@ class HealthcheckTest(unittest.TestCase):
             if key not in extra_env:
                 env.pop(key, None)
         return subprocess.run(
-            ["sh", str(ROOT / "container/healthcheck.sh")],
+            ["sh", str(ROOT / "player/container/healthcheck.sh")],
             env=env,
             capture_output=True,
             text=True,
