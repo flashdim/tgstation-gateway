@@ -81,7 +81,7 @@
           updateOwnership(currentOwnership);
           card.setAttribute("aria-busy", "true");
           try {
-            const response = await fetch(`/_gateways/slots/${encodeURIComponent(slot.account)}/join`, {
+            const response = await fetch(`/slots/${encodeURIComponent(slot.account)}/join`, {
               method: "POST",
               credentials: "same-origin",
               headers: { "Content-Type": "application/json" },

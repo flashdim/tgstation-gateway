@@ -45,7 +45,7 @@ services:
       - traefik.enable=true
       - traefik.docker.network=${GATEWAY_TRAEFIK_NETWORK:-public}
       - io.tgstation-gateway.deployment=${GATEWAY_DEPLOYMENT_ID:-tgportals}
-      - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.rule=Host(`${GATEWAY_PLAY_HOST:?Set GATEWAY_PLAY_HOST to your Traefik hostname}`) && PathPrefix(`/_gateway`)
+      - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.rule=Host(`${GATEWAY_PLAY_HOST:?Set GATEWAY_PLAY_HOST to your Traefik hostname}`) && (Path(`/_gateway/login`) || Path(`/_gateway/logout`))
       - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.entrypoints=${GATEWAY_TRAEFIK_ENTRYPOINT:-https}
       - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.priority=200
       - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.tls=true
