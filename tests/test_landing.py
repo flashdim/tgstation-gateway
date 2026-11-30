@@ -869,8 +869,8 @@ setImmediate(() => process.stdout.write(JSON.stringify({list, error})));
     def test_authenticated_slots_follow_gateway_ownership(self):
         result = self.render(
             [
-                {"account": "LGplayer01", "url": "/LGplayer01/", "in_use": None},
-                {"account": "LGplayer02", "url": "/LGplayer02/", "in_use": None},
+                {"account": "LGplayer01", "url": "/LGplayer01/", "in_use": False},
+                {"account": "LGplayer02", "url": "/LGplayer02/", "in_use": True},
                 {"account": "LGplayer03", "url": "/LGplayer03/", "in_use": None},
             ],
             ownership={
@@ -882,14 +882,144 @@ setImmediate(() => process.stdout.write(JSON.stringify({list, error})));
         cards = result["list"]["children"]
         self.assertEqual(
             [card["children"][1]["children"][0]["textContent"] for card in cards],
-            ["SLOT [FREE]", "SLOT [YOURS]", "SLOT [OCCUPIED]"],
+            ["SLOT [OPEN]", "SLOT [IN USE]", "SLOT [UNKNOWN]"],
         )
         self.assertEqual(
             [card["children"][1]["children"][2]["textContent"] for card in cards],
+            ["OWNERSHIP [FREE]", "OWNERSHIP [YOURS]", "OWNERSHIP [OCCUPIED]"],
+        )
+        self.assertEqual(
+            [card["children"][1]["children"][3]["textContent"] for card in cards],
             ["Play", "Reconnect", "Watch"],
         )
         self.assertTrue(
-            all(card["href"].startswith("https://gateway.example/") for card in cards)
+            all(card["tag"] == "button" and "href" not in card for card in cards)
+        )
+
+    def test_authenticated_joins_are_explicit_and_fail_closed(self):
+        script = """
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+class Element {
+  constructor(tag) { this.tag = tag; this.children = []; this.style = {setProperty() {}}; }
+  append(...items) { this.children.push(...items); }
+  setAttribute(name, value) { this[name] = value; }
+  removeAttribute(name) { delete this[name]; }
+  addEventListener(name, callback) { this[name] = callback; }
+}
+const list = new Element("div"), error = new Element("p"), timers = [], calls = [], navigations = [];
+const slots = [1, 2, 3, 4].map(n => ({account: `player${n}`, url: `/player${n}/`, in_use: true}));
+let ownership = {player1: "free", player2: "yours", player3: "occupied", player4: "unknown"};
+let occupancy = slots;
+let joinResult = {role: "controller", stream_path: "/player1/"};
+let joinStatus = 200, ownershipStatus = 200, occupancyFails = false;
+let pendingJoin;
+const context = {
+  URL, AbortSignal: {timeout: () => ({})},
+  window: {GATEWAY_AUTH_ENABLED: true, GATEWAY_SLOTS: slots,
+    location: {origin: "https://gateway", assign: value => navigations.push(value)}},
+  document: {baseURI: "https://gateway/", getElementById: id => id === "slots" ? list : error,
+    createElement: tag => new Element(tag)},
+  setTimeout: callback => timers.push(callback),
+  fetch: async (url, options) => {
+    calls.push([url, options]);
+    if (url === "/_gateway/ownership") {
+      return {ok: ownershipStatus === 200, status: ownershipStatus, json: async () => ownership};
+    }
+    if (url === "slots.json") {
+      if (occupancyFails) throw Error("offline");
+      return {ok: true, json: async () => occupancy};
+    }
+    if (pendingJoin) await pendingJoin;
+    return {ok: joinStatus === 200, status: joinStatus, json: async () => joinResult};
+  },
+};
+vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), context);
+const cards = list.children;
+const labels = index => cards.map(card => card.children[1].children[index].textContent);
+const refresh = async () => { await timers.shift()(); };
+const join = async index => cards[index].click();
+setImmediate(() => (async () => {
+  assert.deepEqual(calls.map(call => call[0]), ["/_gateway/ownership", "slots.json"]);
+  assert.deepEqual(labels(0), Array(4).fill("SLOT [IN USE]"));
+  assert.deepEqual(labels(3), ["Play", "Reconnect", "Watch", "Unavailable"]);
+  assert.deepEqual(cards.map(card => card.disabled), [false, false, false, true]);
+  assert.ok(cards.every(card => card.tag === "button" && !card.href));
+  await join(3);
+  assert.equal(calls.length, 2);
+
+  await join(0);
+  assert.equal(calls[2][0], "/slots/player1/join");
+  assert.equal(calls[2][1].method, "POST");
+  assert.equal(calls[2][1].credentials, "same-origin");
+  assert.equal(calls[2][1].headers["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(calls[2][1].body), {intent: "play"});
+  assert.equal(navigations.pop(), "https://gateway/player1/");
+
+  joinResult = {role: "controller", stream_path: "/player2/"};
+  await join(1);
+  assert.deepEqual(JSON.parse(calls.at(-1)[1].body), {intent: "play"});
+  assert.equal(navigations.pop(), "https://gateway/player2/");
+  joinResult = {role: "viewer", stream_path: "/player3/"};
+  await join(2);
+  assert.deepEqual(JSON.parse(calls.at(-1)[1].body), {intent: "watch"});
+  assert.equal(navigations.pop(), "https://gateway/player3/");
+
+  occupancyFails = true;
+  await refresh();
+  assert.deepEqual(labels(0), Array(4).fill("SLOT [UNKNOWN]"));
+  assert.deepEqual(labels(3), ["Play", "Reconnect", "Watch", "Unavailable"]);
+  ownershipStatus = 503;
+  occupancyFails = false;
+  await refresh();
+  assert.deepEqual(labels(0), Array(4).fill("SLOT [IN USE]"));
+  assert.ok(cards.every(card => card.disabled));
+  const count = calls.length;
+  await join(0);
+  assert.equal(calls.length, count);
+  ownershipStatus = 200;
+  ownership = {player1: "unexpected"};
+  await refresh();
+  assert.ok(cards.every(card => card.disabled));
+  ownership = {player1: "free", player2: "yours", player3: "occupied"};
+  await refresh();
+  assert.equal(cards[3].disabled, true);
+
+  joinStatus = 409;
+  await join(2);
+  assert.equal(cards[2].disabled, true);
+  assert.equal(navigations.length, 0);
+  await refresh();
+  joinStatus = 200;
+  joinResult = {role: "viewer", stream_path: "https://evil.example/player3/"};
+  await join(2);
+  assert.equal(cards[2].disabled, true);
+  assert.equal(navigations.length, 0);
+  await refresh();
+  let release;
+  pendingJoin = new Promise(resolve => { release = resolve; });
+  joinResult = {role: "viewer", stream_path: "/player3/"};
+  const first = join(2);
+  await join(2);
+  assert.equal(calls.filter(call => call[0] === "/slots/player3/join").length, 4);
+  assert.equal(cards[2].disabled, true);
+  release();
+  await first;
+  assert.equal(navigations.pop(), "https://gateway/player3/");
+  pendingJoin = null;
+  ownershipStatus = 401;
+  await refresh();
+  assert.ok(cards.every(card => card.disabled));
+  assert.equal(navigations.pop(), "/_gateway/login");
+})().catch(error => { console.error(error); process.exitCode = 1; }));
+"""
+        subprocess.run(
+            ["node", "-e", script, str(LANDING / "page.js")],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
         )
 
     def test_lifecycle_alone_does_not_claim_viewer_occupancy(self):

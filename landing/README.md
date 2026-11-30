@@ -23,6 +23,18 @@ container health. Viewer occupancy indicates connected streaming sessions,
 not whether a player is using the game. Failed or stale observations remain
 unknown rather than being reported as open.
 
+With the optional authenticated gateway enabled, the page independently polls
+its read-only ownership endpoint. Play, Reconnect, and Watch reflect ownership
+even when viewer occupancy differs; unknown ownership disables joining. An
+explicit action sends a join request, and the gateway determines the role and
+authorized same-origin stream route. Status and asset requests do not claim a
+slot. Without the optional gateway, links retain their local-only behavior:
+`#shared` is a viewer hint, not an access control boundary.
+
+The landing monitor does not hold Selkies master credentials. If a secured
+player requires a token for `/api/sessions`, viewer occupancy remains UNKNOWN;
+ownership actions still use the authenticated gateway's independent decisions.
+
 ## Configuration
 
 The managed Compose deployment supplies `GATEWAY_PLAY_HOST`,
