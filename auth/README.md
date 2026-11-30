@@ -21,6 +21,12 @@ viewer grant. The gateway rejects client-supplied identity and role headers,
 and revokes associated grants and streams when sessions or clients are
 invalidated.
 
+For authenticated occupancy status, the gateway polls each player's Selkies
+sessions endpoint with its per-slot master token. `GET /_gateway/occupancy`
+requires a valid session and returns only a mapping of slot names to `true`,
+`false`, or `null` (unknown); it does not expose credentials or session data.
+Polling failures and stale results remain unknown and do not change ownership.
+
 ## Deployment boundary
 
 Use the auth overlay only with the manager configured for the same deployment.

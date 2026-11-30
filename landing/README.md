@@ -8,9 +8,8 @@ and locally stored artwork.
 
 - `server.py` validates startup configuration, serves the page, and generates
   slot data from the configured deployment.
-- `sessions.py` queries each configured player's private Selkies endpoint for
-  streaming-viewer occupancy. Responses contain only boolean or unknown
-  occupancy, not session details or backend addresses.
+- `sessions.py` polls configured private Selkies endpoints for streaming-viewer
+  occupancy in standalone deployments.
 - `status.js` and the optional `GATEWAY_QUERY_HOST`/`GATEWAY_QUERY_PORT` pair
   provide a read-only BYOND game-server status panel.
 - `index.html`, `page.js`, `wizard.js`, `narsie.js`, and `style.css` implement
@@ -22,6 +21,20 @@ proxy player traffic, assign authenticated ownership, or report player
 container health. Viewer occupancy indicates connected streaming sessions,
 not whether a player is using the game. Failed or stale observations remain
 unknown rather than being reported as open.
+
+With the optional authenticated gateway enabled, the page independently polls
+its read-only ownership endpoint. Play, Reconnect, and Watch reflect ownership
+even when viewer occupancy differs; unknown ownership disables joining. An
+explicit action sends a join request, and the gateway determines the role and
+authorized same-origin stream route. Status and asset requests do not claim a
+slot. Without the optional gateway, links retain their local-only behavior:
+`#shared` is a viewer hint, not an access control boundary.
+
+In authenticated deployments the gateway polls Selkies with its existing
+per-slot master credentials and exposes only boolean or unknown occupancy at
+the authenticated `/_gateway/occupancy` endpoint. Credentials and session
+details never reach the landing page. Failed or stale observations remain
+UNKNOWN and do not affect ownership or joining.
 
 ## Configuration
 

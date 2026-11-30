@@ -27,6 +27,7 @@ type fakeSelkies struct {
 	nextID             int
 	apiRoles           []string
 	failTokenProvision bool
+	sessionResponses   map[string]string
 }
 
 func testSelkiesOrigin(r *http.Request) bool {
@@ -36,8 +37,9 @@ func testSelkiesOrigin(r *http.Request) bool {
 func newFakeSelkies(secret []byte, deployment string) *fakeSelkies {
 	return &fakeSelkies{
 		secret: secret, deploy: deployment,
-		tables:   make(map[string]map[string]map[string]any),
-		sessions: make(map[string]bool),
+		tables:           make(map[string]map[string]map[string]any),
+		sessions:         make(map[string]bool),
+		sessionResponses: make(map[string]string),
 	}
 }
 
@@ -155,6 +157,7 @@ func (f *fakeSelkies) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.apiRoles = append(f.apiRoles, role+":api")
 		isMaster := r.Header.Get("Authorization") == "Bearer "+deriveMaster(f.secret, f.deploy, slot)
+		override, hasOverride := f.sessionResponses[slot]
 		sessions := make([]map[string]string, 0, len(f.sessions))
 		for sessionID := range f.sessions {
 			sessions = append(sessions, map[string]string{"id": sessionID})
@@ -165,6 +168,10 @@ func (f *fakeSelkies) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if hasOverride {
+			_, _ = io.WriteString(w, override)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"sessions": sessions})
 		return
 	}
@@ -249,11 +256,71 @@ func (f *gatewayFixture) request(t *testing.T, client *http.Client, cookie, meth
 func (f *gatewayFixture) join(t *testing.T, client *http.Client, cookie, slot, intent string) (int, map[string]string) {
 	t.Helper()
 	body := strings.NewReader(fmt.Sprintf(`{"intent":%q}`, intent))
-	response := f.request(t, client, cookie, http.MethodPost, "/slots/"+slot+"/join", body)
+	response := f.request(t, client, cookie, http.MethodPost, "/_gateway/slots/"+slot+"/join", body)
 	defer response.Body.Close()
 	var result map[string]string
 	_ = json.NewDecoder(response.Body).Decode(&result)
 	return response.StatusCode, result
+}
+
+func TestOccupancyReportsOnlyAuthenticatedBoundedObservations(t *testing.T) {
+	fixture := newGatewayFixture(t, 2)
+	_, key, err := fixture.store.issue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, cookie := fixture.client(t, key)
+	request := func(cookie, method string) *http.Response {
+		t.Helper()
+		return fixture.request(t, client, cookie, method, "/_gateway/occupancy", nil)
+	}
+	response := request("", http.MethodGet)
+	response.Body.Close()
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated occupancy returned %d", response.StatusCode)
+	}
+	response = request(cookie, http.MethodPost)
+	response.Body.Close()
+	if response.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("POST occupancy returned %d", response.StatusCode)
+	}
+	check := func(want string) {
+		t.Helper()
+		response := request(cookie, http.MethodGet)
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		if err != nil || response.StatusCode != http.StatusOK || strings.TrimSpace(string(body)) != want {
+			t.Fatalf("occupancy: status=%d body=%s err=%v", response.StatusCode, body, err)
+		}
+		if response.Header.Get("Cache-Control") != "no-store" {
+			t.Fatal("occupancy response must not be cached")
+		}
+	}
+	check(`{"LGplayer01":null,"LGplayer02":null}`)
+	fixture.fake.mu.Lock()
+	fixture.fake.sessionResponses["LGplayer01"] = `{"sessions":[{"id":"private"}]}`
+	fixture.fake.sessionResponses["LGplayer02"] = `{"sessions":[]}`
+	fixture.fake.mu.Unlock()
+	fixture.gateway.refreshOccupancy()
+	check(`{"LGplayer01":true,"LGplayer02":false}`)
+	fixture.fake.mu.Lock()
+	fixture.fake.sessionResponses["LGplayer01"] = `{"sessions":[null]}`
+	fixture.fake.mu.Unlock()
+	fixture.gateway.refreshOccupancy()
+	check(`{"LGplayer01":null,"LGplayer02":false}`)
+	slot := fixture.gateway.slots["LGplayer02"]
+	slot.occupancyMu.Lock()
+	slot.occupancyUpdated = time.Now().Add(-occupancyMaxAge - time.Second)
+	slot.occupancyMu.Unlock()
+	check(`{"LGplayer01":null,"LGplayer02":null}`)
+	for _, slot := range fixture.gateway.slots {
+		slot.mu.Lock()
+		if slot.owner != "" || len(slot.grants) != 0 {
+			slot.mu.Unlock()
+			t.Fatal("occupancy claimed a slot or issued a grant")
+		}
+		slot.mu.Unlock()
+	}
 }
 
 func TestJoinAssignsControllerAndViewerGrantsBySession(t *testing.T) {

@@ -171,6 +171,10 @@ class ComposeTest(unittest.TestCase):
             "PathPrefix(`/LGplayer`)",
             auth["labels"]["traefik.http.routers.gatewaytest-stream.rule"],
         )
+        self.assertIn(
+            "Path(`/_gateway/occupancy`)",
+            auth["labels"]["traefik.http.routers.gatewaytest-stream.rule"],
+        )
         self.assertEqual(auth["environment"]["GATEWAY_SLOT_COUNT"], "4")
         self.assertEqual(
             config["networks"]["gateway_backend"]["name"], "gatewaytest-backend"

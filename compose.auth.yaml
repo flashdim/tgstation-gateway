@@ -52,7 +52,7 @@ services:
       - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.service=${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public
       - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.middlewares=${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize
       - traefik.http.services.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.loadbalancer.server.port=8000
-      - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-stream.rule=Host(`${GATEWAY_PLAY_HOST:?Set GATEWAY_PLAY_HOST to your Traefik hostname}`) && (PathPrefix(`/LGplayer`) || PathPrefix(`/slots/`) || Path(`/_gateway/ownership`))
+      - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-stream.rule=Host(`${GATEWAY_PLAY_HOST:?Set GATEWAY_PLAY_HOST to your Traefik hostname}`) && (PathPrefix(`/LGplayer`) || PathPrefix(`/slots/`) || PathPrefix(`/_gateway/slots/`) || Path(`/_gateway/ownership`) || Path(`/_gateway/occupancy`))
       - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-stream.entrypoints=${GATEWAY_TRAEFIK_ENTRYPOINT:-https}
       - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-stream.priority=300
       - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-stream.tls=true

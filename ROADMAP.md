@@ -218,7 +218,7 @@ does not decide slot ownership or stream roles.
   **Reconnect** or **Watch** from ownership, not viewer count. Unknown
   disables authenticated joins; occupancy failure alone does not grant or
   revoke access.
-- Only an authenticated, CSRF-protected `POST /slots/{slot}/join` can obtain a
+- Only an authenticated, CSRF-protected `POST /_gateway/slots/{slot}/join` can obtain a
   role. `{slot}` is a configured slot ID, not a backend address. One atomic
   transaction assigns a free slot or returns `controller` for its existing
   owner or `viewer` for another authenticated client on an occupied slot.
@@ -245,7 +245,7 @@ does not decide slot ownership or stream roles.
   Viewers disconnect on release and explicitly rejoin; never promote them.
   A former owner has no priority after release: a fresh join can win a free
   slot or get viewer access if someone else won.
-  Voluntary release is a CSRF-protected owner-only `POST /slots/{slot}/release`,
+  Voluntary release is a CSRF-protected owner-only `POST /_gateway/slots/{slot}/release`,
   not a tab-close notification.
 - Persist client records and auth sessions, not ownership across restarts.
   Rotate the lease epoch and invalidate all grants on authority or streaming
