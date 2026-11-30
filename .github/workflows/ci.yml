@@ -151,12 +151,25 @@ jobs:
           EOF
 
       - name: Upload screenshots
+        id: upload-screenshots
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          name: landing-screenshot
           path: screenshots/landing-desktop.png
           archive: false
           if-no-files-found: error
+
+      - name: Summarize landing screenshot
+        if: ${{ !cancelled() && steps.upload-screenshots.outcome == 'success' }}
+        env:
+          SCREENSHOT_URL: ${{ steps.upload-screenshots.outputs.artifact-url }}
+        run: |
+          {
+            echo "## Landing page screenshot"
+            echo
+            printf '[Download the desktop screenshot](%s)\n' "$SCREENSHOT_URL"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Stop landing page
         if: ${{ always() }}

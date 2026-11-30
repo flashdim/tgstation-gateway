@@ -85,6 +85,19 @@ class WorkflowTest(unittest.TestCase):
             with self.subTest(job=job):
                 self.assertIn("needs.changes.outputs.run-ci == 'true'", jobs[job])
         self.assertIn("needs: unit-tests", jobs["landing-screenshot"])
+        screenshot_job = jobs["landing-screenshot"]
+        self.assertIn("id: upload-screenshots", screenshot_job)
+        self.assertIn("name: landing-screenshot", screenshot_job)
+        self.assertIn("steps.upload-screenshots.outputs.artifact-url", screenshot_job)
+        self.assertIn('"$GITHUB_STEP_SUMMARY"', screenshot_job)
+        self.assertLess(
+            screenshot_job.index("name: Capture screenshots"),
+            screenshot_job.index("name: Upload screenshots"),
+        )
+        self.assertLess(
+            screenshot_job.index("name: Upload screenshots"),
+            screenshot_job.index("name: Summarize landing screenshot"),
+        )
         self.assertIn("needs: changes", jobs["formatting"])
         self.assertIn("needs.changes.result", jobs["formatting"])
         self.assertEqual(
