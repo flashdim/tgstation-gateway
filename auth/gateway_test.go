@@ -323,6 +323,60 @@ func TestOccupancyReportsOnlyAuthenticatedBoundedObservations(t *testing.T) {
 	}
 }
 
+func TestOwnershipReportsReconnectCountdownOnlyToItsOwner(t *testing.T) {
+	fixture := newGatewayFixture(t, 2)
+	ownerID, ownerKey, err := fixture.store.issue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, viewerKey, err := fixture.store.issue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerClient, ownerCookie := fixture.client(t, ownerKey)
+	viewerClient, viewerCookie := fixture.client(t, viewerKey)
+	if status, _ := fixture.join(t, ownerClient, ownerCookie, "LGplayer01", "play"); status != http.StatusOK {
+		t.Fatalf("owner join returned %d", status)
+	}
+	slot := fixture.gateway.slots["LGplayer01"]
+	slot.mu.Lock()
+	if slot.owner != ownerID {
+		slot.mu.Unlock()
+		t.Fatal("slot owner mismatch")
+	}
+	slot.connectUntil = time.Now().Add(25 * time.Second)
+	slot.mu.Unlock()
+
+	type ownershipResponse struct {
+		Ownership   map[string]string `json:"ownership"`
+		IdleSeconds map[string]*int   `json:"idle_seconds"`
+	}
+	read := func(client *http.Client, cookie string) ownershipResponse {
+		t.Helper()
+		response := fixture.request(t, client, cookie, http.MethodGet, "/_gateway/ownership", nil)
+		defer response.Body.Close()
+		var result ownershipResponse
+		if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&result) != nil {
+			t.Fatalf("ownership response status %d", response.StatusCode)
+		}
+		if response.Header.Get("Cache-Control") != "no-store" {
+			t.Fatal("ownership response must not be cached")
+		}
+		return result
+	}
+
+	owner := read(ownerClient, ownerCookie)
+	if owner.Ownership["LGplayer01"] != "yours" || owner.Ownership["LGplayer02"] != "free" ||
+		owner.IdleSeconds["LGplayer01"] == nil || *owner.IdleSeconds["LGplayer01"] < 1 ||
+		*owner.IdleSeconds["LGplayer01"] > 25 || owner.IdleSeconds["LGplayer02"] != nil {
+		t.Fatalf("unexpected owner status: %#v", owner)
+	}
+	viewer := read(viewerClient, viewerCookie)
+	if viewer.Ownership["LGplayer01"] != "occupied" || viewer.IdleSeconds["LGplayer01"] != nil {
+		t.Fatalf("owner countdown leaked to viewer: %#v", viewer)
+	}
+}
+
 func TestJoinAssignsControllerAndViewerGrantsBySession(t *testing.T) {
 	fixture := newGatewayFixture(t, 2)
 	ownerID, ownerKey, err := fixture.store.issue()

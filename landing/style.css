@@ -108,10 +108,11 @@ header > p:last-child { color: #b6c1d5; margin: 0; }
   z-index: 1;
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 12px;
   min-width: 0;
-  min-height: 76px;
-  padding: 10px;
+  min-height: 82px;
+  padding: 12px;
   border: 1px solid #52617b;
   border-left: 5px solid #67d8af;
   border-radius: 8px;
@@ -124,20 +125,19 @@ header > p:last-child { color: #b6c1d5; margin: 0; }
 }
 .slot.active { border-left-color: #f3b965; }
 .slot:hover, .slot:focus-visible { background: #2a3a55; border-color: #b6dbea; outline: 2px solid #b6dbea; outline-offset: 3px; }
-.slot-icon { display: grid; place-items: center; flex: 0 0 32px; height: 32px; border-radius: 50%; background: #294d4b; color: #91e8c3; font-size: 1.4rem; }
-.active .slot-icon { background: #57432f; color: #ffcd80; font-size: 1rem; }
-.slot-details { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
-.slot-status { font-size: .6rem; font-weight: 800; letter-spacing: .06em; }
-.active .slot-status { color: #ffcd80; }
+.slot-details { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.slot-status { color: #c2ccdc; font-size: .75rem; font-weight: 800; }
 .slot-status.open { color: #54ed91; }
+.slot-status.yours { color: #ffcd80; }
 .slot-status.in-use { color: #ff5261; }
 .slot:hover .slot-status.in-use, .slot:focus-visible .slot-status.in-use { color: #ff7883; }
 .slot-status.unknown { color: #ffcd80; }
-.slot-ownership { color: #c2ccdc; font-size: .6rem; font-weight: 800; letter-spacing: .06em; }
+.slot-action-group { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; margin-left: auto; }
+.slot-icon { font-size: 2rem; line-height: 1; }
+.slot-error { color: #ff7883; font-size: .75rem; }
 .slot:disabled { cursor: not-allowed; }
-.slot strong { font-size: .95rem; }
-.slot-action { color: #c2ccdc; font-size: .75rem; }
-.arrow { margin-left: auto; font-size: 1rem; color: #b7c8e3; }
+.slot strong { font-size: 1rem; }
+.slot-action { color: #c2ccdc; font-size: .75rem; white-space: nowrap; }
 .notice { padding: 16px; border: 1px solid #f3b965; border-radius: 6px; background: #3b2b21; }
 footer { position: relative; z-index: 4; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 6px 24px; padding: 10px 16px; color: #a7b3c9; font-size: .8rem; line-height: 1.5; pointer-events: none; }
 footer p { margin: 0; padding: 2px 4px; background: #080d1a; }
