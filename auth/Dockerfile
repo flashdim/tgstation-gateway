@@ -4,6 +4,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY auth/*.go ./auth/
+COPY auth/*.js ./auth/
 WORKDIR /src/auth
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /gateway .
 WORKDIR /src

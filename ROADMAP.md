@@ -186,12 +186,17 @@ building block, not a supported standalone deployment.
 | [Keycloak](https://www.keycloak.org/documentation) with [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/configuration/integration/) | OIDC sign-in and centralized recovery; best if operators already run SSO. A new deployment adds a realm, user management, OAuth client configuration and a proxy. Keycloak alone is not ForwardAuth. |
 | Purpose-built key/session service behind Traefik ForwardAuth                                                                                   | One operator-issued key, no username or IdP. Small operational footprint but the project must own secure issuance, rate limits, session management and revocation.                                   |
 
-**Decision:** use the purpose-built key/session service with Traefik
-ForwardAuth for this optional private deployment. No SSO, external identity
-provider or username is required. Operators issue and replace keys; there is
-no self-service enrollment or recovery. The same key on another device signs
-in as the same client but creates a separate browser session. Authentication
-does not decide slot ownership or stream roles.
+**Decision (updated by #121):** use anonymous per-tab guest bearer sessions for
+this optional private deployment. A public same-origin `POST /api/session/init`
+creates a random 256-bit token, hashed in the auth store with a 24-hour expiry.
+The landing page stores it in `sessionStorage` and attaches it to API calls.
+Each guest is its own owner; this is not user authentication or admission control.
+The player bridge preserves the token on HTTP/assets and WebSockets without
+shared cookies or URL credentials. The Chromium fixture verifies two-tab
+isolation and reconnect, not real Selkies/BYOND gameplay. See `auth/README.md`
+for browser prerequisites and manual deployment verification.
+
+The previous key-login flow remains available for compatibility:
 
 - Provision an opaque client ID and issue a random 256-bit bearer key once
   through a private operator channel. Store only a one-way verifier and
@@ -313,11 +318,13 @@ deployment validation; WebRTC and alternate transports remain out of scope.
 
 #### Trust boundary and follow-up
 
-The optional deployment must route landing and all player HTTP and
-WebSocket paths through the authenticated boundary, not the existing direct
-Traefik routes. Strip inbound reserved identity, role and forwarding headers
+The optional deployment serves landing and guest initialization publicly, but
+must route backend player HTTP and WebSocket paths through the authenticated
+boundary, not the existing direct Traefik routes. Strip inbound reserved identity, role and forwarding headers
 before authentication; accept forwarding metadata only from explicitly
-trusted proxies. ForwardAuth validates the session cookie and returns only
+trusted proxies. Preserve Authorization to the gateway, which validates the
+bearer token itself; identity headers alone never authenticate. Legacy
+ForwardAuth validates the session cookie and returns only
 the verified `X-Gateway-Client-ID` and `X-Gateway-Session-ID` on success.
 Accept those headers only from the isolated proxy hop; never accept a browser
 role or use ForwardAuth success alone to authorize streaming. Keep the cookie

@@ -29,6 +29,7 @@ type sessionRecord struct {
 	ID        string `json:"id"`
 	ClientID  string `json:"client_id"`
 	ExpiresAt int64  `json:"expires_at"`
+	Guest     bool   `json:"guest,omitempty"`
 }
 
 type persistentState struct {
@@ -239,6 +240,41 @@ func (s *stateStore) login(key string) (string, error) {
 	return session, nil
 }
 
+func (s *stateStore) initGuest() (string, error) {
+	token, err := randomToken(32)
+	if err != nil {
+		return "", err
+	}
+	id, err := randomToken(16)
+	if err != nil {
+		return "", err
+	}
+	err = s.locked(true, func(state *persistentState) error {
+		for hash, record := range state.Sessions {
+			if record.ExpiresAt <= time.Now().Unix() {
+				delete(state.Sessions, hash)
+			}
+		}
+		state.Sessions[tokenHash(token)] = sessionRecord{
+			ID: id, ClientID: id, Guest: true,
+			ExpiresAt: time.Now().Add(sessionLifetime).Unix(),
+		}
+		return nil
+	})
+	return token, err
+}
+
+func (state *persistentState) live(record sessionRecord) bool {
+	if record.ExpiresAt <= time.Now().Unix() {
+		return false
+	}
+	if record.Guest {
+		return record.ID == record.ClientID && opaqueID.MatchString(record.ID)
+	}
+	client, ok := state.Clients[record.ClientID]
+	return ok && !client.Revoked
+}
+
 func (s *stateStore) authenticate(session string) (sessionRecord, bool, error) {
 	if len(session) != 43 {
 		return sessionRecord{}, false, nil
@@ -247,11 +283,7 @@ func (s *stateStore) authenticate(session string) (sessionRecord, bool, error) {
 	found := false
 	err := s.locked(false, func(state *persistentState) error {
 		record, ok := state.Sessions[tokenHash(session)]
-		if !ok || record.ExpiresAt <= time.Now().Unix() {
-			return nil
-		}
-		client, ok := state.Clients[record.ClientID]
-		if !ok || client.Revoked {
+		if !ok || !state.live(record) {
 			return nil
 		}
 		result, found = record, true
@@ -263,11 +295,8 @@ func (s *stateStore) authenticate(session string) (sessionRecord, bool, error) {
 func (s *stateStore) withLiveSession(id, clientID string, fn func() error) (bool, error) {
 	found := false
 	err := s.locked(false, func(state *persistentState) error {
-		now := time.Now().Unix()
 		for _, record := range state.Sessions {
-			client, ok := state.Clients[record.ClientID]
-			if record.ID == id && record.ClientID == clientID && record.ExpiresAt > now &&
-				ok && !client.Revoked {
+			if record.ID == id && record.ClientID == clientID && state.live(record) {
 				found = true
 				return fn()
 			}
@@ -280,10 +309,8 @@ func (s *stateStore) withLiveSession(id, clientID string, fn func() error) (bool
 func (s *stateStore) liveSessions() (map[string]bool, error) {
 	live := make(map[string]bool)
 	err := s.locked(false, func(state *persistentState) error {
-		now := time.Now().Unix()
 		for hash, record := range state.Sessions {
-			client, ok := state.Clients[record.ClientID]
-			if ok && !client.Revoked && record.ExpiresAt > now {
+			if state.live(record) {
 				live[record.ID] = true
 			} else {
 				delete(state.Sessions, hash)

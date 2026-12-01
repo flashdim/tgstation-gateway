@@ -375,6 +375,7 @@ let result = {online: true, map: "<script>", players: 12, popcap: 0, round_secon
 let failed = false;
 const context = {
   document: {getElementById: id => elements[id]},
+  window: {},
   AbortSignal: { timeout: ms => { assert.strictEqual(ms, 4000); return {}; } },
   fetch: async () => {
     if (failed) throw new Error("timeout");
@@ -697,6 +698,7 @@ const list = new Element("div");
 const error = new Element("p");
 const context = {
   URL, Date,
+  sessionStorage: {getItem: () => "t".repeat(43), removeItem() {}},
   window: {GATEWAY_AUTH_ENABLED: process.env.GATEWAY_TEST_AUTH === "true",
            location: {assign: value => {context.location = value;}}},
   fetch: async url => ({
@@ -919,6 +921,74 @@ setImmediate(() => process.stdout.write(JSON.stringify({list, error})));
             all(card["tag"] == "button" and "href" not in card for card in cards)
         )
 
+    def test_guest_token_initialization_reuse_and_failures(self):
+        script = """
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const source = fs.readFileSync(process.argv[1], "utf8");
+async function check(initial, failure) {
+  let stored = initial;
+  const calls = [], timers = [];
+  const token = "g".repeat(43), error = {};
+  const context = {
+    URL, AbortSignal: {timeout: () => ({})},
+    window: {GATEWAY_AUTH_ENABLED: true, GATEWAY_SLOTS: []},
+    document: {baseURI: "https://gateway/", getElementById: id => id === "slots"
+      ? {style: {setProperty() {}}} : error},
+    sessionStorage: {
+      getItem: () => stored,
+      setItem: (key, value) => {assert.equal(key, "gateway_session_token"); stored = value;},
+      removeItem: () => {stored = null;},
+    },
+    setInterval() {}, setTimeout: fn => timers.push(fn),
+    fetch: async (url, options) => {
+      calls.push([url, options]);
+      if (url === "/api/session/init") {
+        return {ok: failure !== "http", json: async () => ({token: failure === "invalid" ? "bad" : token})};
+      }
+      return {ok: true, status: 200, json: async () => url === "/_gateway/ownership"
+        ? {ownership: {}, idle_seconds: {}} : {}};
+    },
+  };
+  vm.runInNewContext(source, context);
+  await new Promise(setImmediate);
+  if (failure) {
+    assert.deepEqual(calls.map(call => call[0]), ["/api/session/init"]);
+    assert.equal(stored, initial);
+    assert.equal(error.hidden, false);
+    return;
+  }
+  const expected = initial || token;
+  assert.equal(stored, expected);
+  assert.equal(calls.filter(call => call[0] === "/api/session/init").length, initial ? 0 : 1);
+  if (!initial) assert.equal(calls[0][1].method, "POST");
+  assert.ok(calls.filter(call => call[0] !== "/api/session/init")
+    .every(call => call[1].headers.Authorization === "Bearer " + expected));
+  await timers.shift()();
+  await context.window.gatewayFetch("/_gateway/slots/LGplayer01/join", {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: '{"intent":"play"}',
+  });
+  assert.equal(calls.at(-1)[1].headers.Authorization, "Bearer " + expected);
+  assert.equal(calls.at(-1)[1].headers["Content-Type"], "application/json");
+  await assert.rejects(() => context.window.gatewayFetch("https://evil.test/api"));
+  assert.equal(calls.filter(call => call[0] === "/api/session/init").length, initial ? 0 : 1);
+}
+(async () => {
+  await check(null, null);
+  await check("s".repeat(43), null);
+  await check(null, "http");
+  await check(null, "invalid");
+})().catch(error => {console.error(error); process.exitCode = 1;});
+"""
+        subprocess.run(
+            ["node", "-e", script, str(LANDING / "page.js")],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
     def test_authenticated_joins_are_explicit_and_fail_closed(self):
         script = """
 const assert = require("node:assert/strict");
@@ -944,6 +1014,7 @@ let joinStatus = 200, ownershipStatus = 200, occupancyFails = false;
 let pendingJoin;
 const context = {
   URL, AbortSignal: {timeout: () => ({})},
+  sessionStorage: {getItem: () => "t".repeat(43), removeItem() {}},
   Date: class extends Date { static now() { return now; } },
   window: {GATEWAY_AUTH_ENABLED: true, GATEWAY_SLOTS: slots,
     location: {origin: "https://gateway", assign: value => navigations.push(value)}},
@@ -1054,7 +1125,7 @@ setImmediate(() => (async () => {
   ownershipStatus = 401;
   await refresh();
   assert.ok(cards.every(card => card.disabled));
-  assert.equal(navigations.pop(), "/_gateway/login");
+  assert.equal(navigations.length, 0);
 })().catch(error => { console.error(error); process.exitCode = 1; }));
 """
         subprocess.run(

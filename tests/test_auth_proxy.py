@@ -324,11 +324,25 @@ class AuthProxyTest(unittest.TestCase):
         return headers["set-cookie"].split(";", 1)[0]
 
     def test_gateway_enforces_slot_roles_and_selkie_token_subprotocol(self):
+        status, headers, payload = self.request(
+            "/api/session/init",
+            method="POST",
+            headers={"Origin": f"https://{HOST}"},
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(headers["cache-control"], "no-store")
+        self.assertNotIn("set-cookie", headers)
+        guest_token = json.loads(payload)["token"]
+        self.assertEqual(len(guest_token), 43)
+        guest_headers = {"Authorization": "Bearer " + guest_token}
+        self.assertEqual(
+            self.request("/_gateway/ownership", headers=guest_headers)[0], 200
+        )
+        self.assertEqual(self.request("/_gateway/ownership")[0], 401)
         client_id, owner_key = self.issue_key()
         owner_cookie = self.login(owner_key)
         status, headers, _ = self.request("/")
-        self.assertEqual(status, 302)
-        self.assertEqual(headers["location"], f"https://{HOST}/_gateway/login")
+        self.assertEqual(status, 200)
 
         forged = {
             "Cookie": f"{owner_cookie}; other=private",
@@ -337,6 +351,9 @@ class AuthProxyTest(unittest.TestCase):
             "X-Gateway-Role": "admin",
             "Authorization": "******",
         }
+        status, _, _ = self.request("/_gateway/ownership", headers=forged)
+        self.assertEqual(status, 401)
+        del forged["Authorization"]
         status, _, _ = self.request(
             "/slots/LGplayer01/join",
             method="POST",
@@ -370,6 +387,25 @@ class AuthProxyTest(unittest.TestCase):
         self.assertEqual(headers["sec-websocket-protocol"], "selkies")
         self.assertIn(b'"role": "controller"', message)
         self.assertNotIn(b"forged", message)
+
+        status, _, _ = self.request(
+            "/slots/LGplayer01/join",
+            method="POST",
+            body='{"intent":"watch"}',
+            headers={
+                **guest_headers,
+                "Origin": f"https://{HOST}",
+                "Content-Type": "application/json",
+            },
+        )
+        self.assertEqual(status, 200)
+        status, _, message = self.request(
+            "/LGplayer01/api/websockets",
+            headers={**guest_headers, "Origin": f"https://{HOST}"},
+            websocket=True,
+        )
+        self.assertEqual(status, 101)
+        self.assertIn(b'"role": "viewer"', message)
 
         _, viewer_key = self.issue_key()
         viewer_cookie = self.login(viewer_key)

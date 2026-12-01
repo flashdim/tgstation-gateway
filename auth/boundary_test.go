@@ -20,7 +20,7 @@ func TestPlayerAssetsRequireAuthentication(t *testing.T) {
 		t.Fatal(err)
 	}
 	client, cookie := f.client(t, key)
-	for _, path := range []string{"/LGplayer01/", "/LGplayer01/app.js", "/LGplayer01/api/health", "/LGplayer01/api/status"} {
+	for _, path := range []string{"/LGplayer01/index.html", "/LGplayer01/app.js", "/LGplayer01/api/health", "/LGplayer01/api/status"} {
 		for _, session := range []string{"", cookie} {
 			response := f.request(t, client, session, http.MethodGet, path, nil)
 			_ = response.Body.Close()

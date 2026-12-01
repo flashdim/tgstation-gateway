@@ -31,7 +31,7 @@
 
   async function refresh() {
     try {
-      const response = await fetch("status.json", {
+      const response = await (window.gatewayFetch || fetch)("status.json", {
         cache: "no-store", signal: AbortSignal.timeout(4000),
       });
       if (!response.ok) throw new Error("Status unavailable");

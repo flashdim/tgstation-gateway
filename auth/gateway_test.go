@@ -470,7 +470,6 @@ func TestWebSocketRoleCannotBeForgedAndReleaseClosesEstablishedSocket(t *testing
 			"X-Forwarded-Proto": []string{"https"},
 			"Cookie":            []string{cookie},
 			"X-Gateway-Role":    []string{"controller"},
-			"Authorization":     []string{"******"},
 		}
 		dialer := websocket.Dialer{Subprotocols: []string{"selkies", "selkies.token." + base64.RawURLEncoding.EncodeToString([]byte(forged))}}
 		conn, response, err := dialer.Dial("ws"+strings.TrimPrefix(fixture.server.URL, "http")+"/LGplayer01/api/websockets?token=forged&selkies_token=forged", header)

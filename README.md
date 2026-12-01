@@ -30,7 +30,7 @@ flowchart LR
 Traefik, its TLS setup, external access controls, and the BYOND game server are
 operator-provided. The manager has privileged Docker daemon access. The default
 Compose configuration does not authenticate users; protect the landing page
-and every player route before allowing access. The authenticated configuration
+and every player route before allowing access. The guest ownership configuration
 is intended for a trusted group and does not provide private desktops or data
 per player.
 
@@ -55,7 +55,7 @@ docker compose -f compose.yaml up -d
 ```
 
 The manager starts the configured player containers and registers their routes
-with Traefik. For an authenticated deployment, configure Traefik's address on
+with Traefik. For a guest ownership deployment, configure Traefik's address on
 the shared network and a private random secret of at least 32 bytes, then use
 both root Compose files:
 
@@ -66,11 +66,13 @@ export GATEWAY_AUTH_PROXY_IP=172.20.0.2
 export GATEWAY_SELKIES_MASTER_SECRET="$(openssl rand -hex 32)"
 docker compose -f compose.yaml -f compose.auth.yaml build manager
 docker compose -f compose.yaml -f compose.auth.yaml up -d
-docker compose -f compose.yaml -f compose.auth.yaml run --rm --no-deps auth issue
 ```
 
-Deliver each generated login key privately. The key is displayed once. See
-[`auth/README.md`](auth/README.md) for key issuance, rotation, and revocation.
+The landing page automatically issues a per-tab guest bearer token without
+login. This tracks ownership, not trusted users or admission; protect the public
+initialization endpoint and player routes with any required external access
+controls. See [`auth/README.md`](auth/README.md) for token expiry, browser
+requirements, and legacy key-login compatibility.
 Do not expose backend networks or Docker access to players. Configure the
 operator's external network boundary and TLS before sharing either deployment.
 
