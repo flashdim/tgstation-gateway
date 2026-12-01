@@ -852,6 +852,8 @@ setImmediate(() => process.stdout.write(JSON.stringify({list, error})));
         first, second = result["list"]["children"]
         self.assertEqual(first["href"], "https://gateway.example/player/1?x=1")
         self.assertEqual(second["href"], "https://player.example/2?x=1#shared")
+        self.assertEqual(first["className"], "slot playable")
+        self.assertEqual(second["className"], "slot occupied")
         for card in (first, second):
             self.assertEqual(card["target"], "_blank")
             self.assertEqual(card["rel"], "noopener noreferrer")
@@ -879,28 +881,39 @@ setImmediate(() => process.stdout.write(JSON.stringify({list, error})));
                 {"account": "LGplayer01", "url": "/LGplayer01/", "in_use": False},
                 {"account": "LGplayer02", "url": "/LGplayer02/", "in_use": True},
                 {"account": "LGplayer03", "url": "/LGplayer03/", "in_use": None},
+                {"account": "LGplayer04", "url": "/LGplayer04/", "in_use": None},
             ],
             ownership={
                 "ownership": {
                     "LGplayer01": "free",
                     "LGplayer02": "yours",
                     "LGplayer03": "occupied",
+                    "LGplayer04": "yours",
                 },
                 "idle_seconds": {"LGplayer02": 74},
             },
         )
         cards = result["list"]["children"]
         self.assertEqual(
+            [card["className"] for card in cards],
+            ["slot playable", "slot expiring", "slot occupied", "slot occupied"],
+        )
+        self.assertEqual(
             [card["children"][0]["children"][1]["textContent"] for card in cards],
-            ["Slot is [OPEN]", "Slot is [YOURS]", "Slot is [IN USE]"],
+            [
+                "Slot is [OPEN]",
+                "Slot is [YOURS]",
+                "Slot is [IN USE]",
+                "Slot is [YOURS]",
+            ],
         )
         self.assertEqual(
             [card["children"][1]["children"][0]["textContent"] for card in cards],
-            ["🎮", "⏳", "🔎"],
+            ["🎮", "⏳", "🔎", "⏳"],
         )
         self.assertEqual(
             [card["children"][1]["children"][1]["textContent"] for card in cards],
-            ["Play", "idle...01:14", "Watch"],
+            ["Play", "idle...01:14", "Watch", "Reconnect"],
         )
         self.assertTrue(
             all(card["tag"] == "button" and "href" not in card for card in cards)
@@ -1086,6 +1099,18 @@ setImmediate(() => (async () => {
         self.assertRegex(css, r"\.slot-status \{[^}]*font-weight: 800;")
         self.assertIn(".slot-status.open { color: #54ed91; }", css)
         self.assertIn(".slot-status.in-use { color: #ff5261; }", css)
+        self.assertIn(".slot.playable { background: #19452d; }", css)
+        self.assertIn(".slot.occupied { background: #554715; }", css)
+        self.assertIn(
+            ".slot.expiring { animation: slot-expiring 1.2s ease-in-out infinite alternate; }",
+            css,
+        )
+        self.assertIn("@keyframes slot-expiring", css)
+        self.assertIn(".slot.expiring { animation: none; background: #66551a; }", css)
+        self.assertGreater(
+            css.index(".slot.expiring { animation: none"),
+            css.index("@keyframes slot-expiring"),
+        )
 
     def test_invalid_configuration_is_not_linked(self):
         result = self.render(

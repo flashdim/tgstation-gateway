@@ -123,8 +123,17 @@ header > p:last-child { color: #b6c1d5; margin: 0; }
   text-decoration: none;
   box-shadow: 0 12px 30px #0006;
 }
-.slot.active { border-left-color: #f3b965; }
-.slot:hover, .slot:focus-visible { background: #2a3a55; border-color: #b6dbea; outline: 2px solid #b6dbea; outline-offset: 3px; }
+.slot.playable { background: #19452d; }
+.slot.occupied { background: #554715; }
+.slot.expiring { animation: slot-expiring 1.2s ease-in-out infinite alternate; }
+.slot:hover, .slot:focus-visible { filter: brightness(1.12); border-color: #b6dbea; outline: 2px solid #b6dbea; outline-offset: 3px; }
+@keyframes slot-expiring {
+  from { background: #19452d; }
+  to { background: #66551a; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .slot.expiring { animation: none; background: #66551a; }
+}
 .slot-details { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
 .slot-status { color: #c2ccdc; font-size: .75rem; font-weight: 800; }
 .slot-status.open { color: #54ed91; }

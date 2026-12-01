@@ -75,11 +75,15 @@
             : "Open player";
         }
       };
+      const updateCardState = state => {
+        card.className = `slot ${state}`;
+      };
       const updateOccupancy = value => {
         if (window.GATEWAY_AUTH_ENABLED) return;
         currentOccupancy = value;
         const known = typeof value === "boolean";
         const label = known ? (value ? "IN USE" : "OPEN") : "UNKNOWN";
+        updateCardState(known ? (value ? "occupied" : "playable") : "unknown");
         status.className = `slot-status ${known ? (value ? "in-use" : "open") : "unknown"}`;
         status.textContent = `Slot is [${label}]`;
         icon.textContent = known ? (value ? "🔎" : "🎮") : "❔";
@@ -94,6 +98,9 @@
         }
         const labels = {free: "OPEN", yours: "YOURS", occupied: "IN USE"};
         const known = Object.hasOwn(labels, value);
+        updateCardState(value === "free" ? "playable"
+          : value === "occupied" || value === "yours" && idleUntil === null ? "occupied"
+            : value === "yours" ? "expiring" : "unknown");
         status.className = `slot-status ${value === "free" ? "open"
           : value === "occupied" ? "in-use" : value === "yours" ? "yours" : "unknown"}`;
         status.textContent = `Slot is [${known ? labels[value] : "UNKNOWN"}]`;
