@@ -1,7 +1,7 @@
 services:
   landing:
     labels:
-      - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-landing.middlewares=${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize@docker,${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth@docker,${GATEWAY_DEPLOYMENT_ID:-tgportals}-landing-sanitize
+      - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-landing.middlewares=${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize@docker,${GATEWAY_DEPLOYMENT_ID:-tgportals}-landing-sanitize
     networks: [edge, gateway_backend]
     environment:
       GATEWAY_CLIENT_AUTH: "true"
@@ -45,7 +45,7 @@ services:
       - traefik.enable=true
       - traefik.docker.network=${GATEWAY_TRAEFIK_NETWORK:-public}
       - io.tgstation-gateway.deployment=${GATEWAY_DEPLOYMENT_ID:-tgportals}
-      - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.rule=Host(`${GATEWAY_PLAY_HOST:?Set GATEWAY_PLAY_HOST to your Traefik hostname}`) && (Path(`/_gateway/login`) || Path(`/_gateway/logout`))
+      - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.rule=Host(`${GATEWAY_PLAY_HOST:?Set GATEWAY_PLAY_HOST to your Traefik hostname}`) && (Path(`/_gateway/login`) || Path(`/_gateway/logout`) || Path(`/api/session/init`) || Path(`/_gateway/browser.js`) || Path(`/_gateway/session-worker.js`))
       - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.entrypoints=${GATEWAY_TRAEFIK_ENTRYPOINT:-https}
       - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.priority=200
       - traefik.http.routers.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-public.tls=true
@@ -64,7 +64,6 @@ services:
       - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.X-Gateway-Client-ID=
       - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.X-Gateway-Session-ID=
       - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.X-Gateway-Role=
-      - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.Authorization=
       - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.Forwarded=
       - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.X-Forwarded-For=
       - traefik.http.middlewares.${GATEWAY_DEPLOYMENT_ID:-tgportals}-auth-sanitize.headers.customrequestheaders.X-Forwarded-Host=

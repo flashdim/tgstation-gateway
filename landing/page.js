@@ -4,6 +4,68 @@
   const slots = window.GATEWAY_SLOTS;
   const updates = new Map();
   let invalid = !Array.isArray(slots) || slots.length === 0;
+  const tokenKey = "gateway_session_token";
+  let initializing;
+  let retryAt = 0;
+  const getToken = async () => {
+    const stored = sessionStorage.getItem(tokenKey);
+    if (stored && /^[A-Za-z0-9_-]{43}$/.test(stored)) return stored;
+    const wait = Math.ceil((retryAt - Date.now()) / 1000);
+    if (wait > 0) {
+      throw new Error(`Guest session initialization failed. Please try again in ${wait} seconds.`);
+    }
+    if (!initializing) {
+      initializing = (async () => {
+        let response;
+        try {
+          response = await fetch("/api/session/init", {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+            signal: AbortSignal.timeout(4000),
+          });
+        } catch {
+          retryAt = Date.now() + 10000;
+          throw new Error("Guest session initialization failed (network error). Please try again.");
+        }
+        if (!response.ok) {
+          const delay = Number.parseInt(response.headers.get("Retry-After"), 10);
+          retryAt = Date.now() + 1000 * (Number.isSafeInteger(delay) && delay > 0 ? Math.min(delay, 300) : 10);
+          throw new Error(`Guest session initialization failed (HTTP ${response.status}). Please try again.`);
+        }
+        const result = await response.json();
+        if (!result || typeof result.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(result.token)) {
+          throw new Error("The gateway returned an invalid guest token.");
+        }
+        sessionStorage.setItem(tokenKey, result.token);
+        if (!invalid) error.hidden = true;
+        return result.token;
+      })().finally(() => { initializing = null; });
+    }
+    return initializing;
+  };
+  window.gatewayFetch = async (url, options = {}) => {
+    if (!window.GATEWAY_AUTH_ENABLED) return fetch(url, options);
+    const target = new URL(url, document.baseURI);
+    if (target.origin !== new URL(document.baseURI).origin) throw new Error("Invalid API origin.");
+    let token;
+    try {
+      token = await getToken();
+    } catch (failure) {
+      error.hidden = false;
+      error.textContent = failure.message || "Guest session storage is unavailable.";
+      throw failure;
+    }
+    const response = await fetch(url, {
+      ...options,
+      headers: {...options.headers, Authorization: "Bearer " + token},
+    });
+    if (response.status === 401) {
+      if (sessionStorage.getItem(tokenKey) === token) sessionStorage.removeItem(tokenKey);
+      throw new Error("Guest session expired. Please try again.");
+    }
+    return response;
+  };
 
   if (Array.isArray(slots)) {
     list.style.setProperty("--columns", Math.max(1, Math.ceil(Math.sqrt(slots.length))));
@@ -129,18 +191,13 @@
           updateOwnership(currentOwnership);
           card.setAttribute("aria-busy", "true");
           try {
-            const response = await fetch(`/_gateway/slots/${encodeURIComponent(slot.account)}/join`, {
+            const response = await window.gatewayFetch(`/_gateway/slots/${encodeURIComponent(slot.account)}/join`, {
               method: "POST",
               credentials: "same-origin",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ intent: currentOwnership === "occupied" ? "watch" : "play" }),
               signal: AbortSignal.timeout(5000),
             });
-            if (response.status === 401) {
-              for (const update of updates.values()) update.updateOwnership("unknown");
-              window.location.assign("/_gateway/login");
-              return;
-            }
             if (!response.ok) throw new Error("This slot is not available. Refresh and try again.");
             const result = await response.json();
             const destination = new URL(result.stream_path, window.location.origin);
@@ -188,16 +245,11 @@
     const refreshOwnership = async () => {
       if (!window.GATEWAY_AUTH_ENABLED) return;
       try {
-        const response = await fetch("/_gateway/ownership", {
+        const response = await window.gatewayFetch("/_gateway/ownership", {
           credentials: "same-origin",
           cache: "no-store",
           signal: AbortSignal.timeout(4000),
         });
-        if (response.status === 401) {
-          for (const update of updates.values()) update.updateOwnership("unknown");
-          window.location.assign("/_gateway/login");
-          return;
-        }
         if (!response.ok) throw new Error("Ownership unavailable");
         const snapshot = await response.json();
         if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot) ||
@@ -222,7 +274,7 @@
     };
     const refreshOccupancy = async () => {
       try {
-        const response = await fetch(window.GATEWAY_AUTH_ENABLED ? "/_gateway/occupancy" : "slots.json", {
+        const response = await window.gatewayFetch(window.GATEWAY_AUTH_ENABLED ? "/_gateway/occupancy" : "slots.json", {
           credentials: "same-origin",
           cache: "no-store",
           signal: AbortSignal.timeout(4000),

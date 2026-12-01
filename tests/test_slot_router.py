@@ -144,9 +144,22 @@ class ComposeTest(unittest.TestCase):
         self.assertTrue(manager["build"]["dockerfile"].endswith("manager/Dockerfile"))
         self.assertEqual(
             landing["labels"]["traefik.http.routers.gatewaytest-landing.middlewares"],
-            "gatewaytest-auth-sanitize@docker,gatewaytest-auth@docker,gatewaytest-landing-sanitize",
+            "gatewaytest-auth-sanitize@docker,gatewaytest-landing-sanitize",
         )
         labels = auth["labels"]
+        for path in (
+            "/api/session/init",
+            "/_gateway/browser.js",
+            "/_gateway/session-worker.js",
+        ):
+            self.assertIn(
+                f"Path(`{path}`)",
+                labels["traefik.http.routers.gatewaytest-auth-public.rule"],
+            )
+        self.assertNotIn(
+            "traefik.http.middlewares.gatewaytest-auth-sanitize.headers.customrequestheaders.Authorization",
+            labels,
+        )
         self.assertEqual(
             labels[
                 "traefik.http.middlewares.gatewaytest-auth.forwardauth.authresponseheaders"

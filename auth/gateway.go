@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -32,9 +33,21 @@ const (
 	pongTimeout       = 15 * time.Second
 	occupancyInterval = 5 * time.Second
 	occupancyMaxAge   = 30 * time.Second
+
+	// Guest initialization runs once per new tab, so it needs a larger budget
+	// than key login without sharing it.
+	loginAttemptsPerMinute = 10
+	guestInitsPerMinute    = 120
 )
 
 var slotNamePattern = regexp.MustCompile(`^LGplayer[0-9]{2}$`)
+var htmlHeadPattern = regexp.MustCompile(`(?i)<head(?:\s[^>]*)?>`)
+
+//go:embed browser.js
+var browserScript []byte
+
+//go:embed session-worker.js
+var sessionWorker []byte
 
 type config struct {
 	deployment string
@@ -92,6 +105,7 @@ type gateway struct {
 	slots        map[string]*playerSlot
 	http         *http.Client
 	limiter      *loginLimiter
+	guestLimiter *loginLimiter
 	upgrader     websocket.Upgrader
 	claimMu      sync.Mutex
 	sweepReadMu  sync.Mutex
@@ -100,6 +114,7 @@ type gateway struct {
 
 type loginLimiter struct {
 	mu       sync.Mutex
+	limit    int
 	attempts []time.Time
 }
 
@@ -114,7 +129,7 @@ func (l *loginLimiter) allow() bool {
 		}
 	}
 	l.attempts = kept
-	if len(l.attempts) >= 10 {
+	if len(l.attempts) >= l.limit {
 		return false
 	}
 	l.attempts = append(l.attempts, now)
@@ -148,7 +163,8 @@ func newGateway(cfg config) (*gateway, error) {
 			TLSHandshakeTimeout:   3 * time.Second,
 			ResponseHeaderTimeout: 15 * time.Second,
 		}},
-		limiter: &loginLimiter{},
+		limiter:      &loginLimiter{limit: loginAttemptsPerMinute},
+		guestLimiter: &loginLimiter{limit: guestInitsPerMinute},
 		upgrader: websocket.Upgrader{
 			HandshakeTimeout: 5 * time.Second,
 			CheckOrigin: func(r *http.Request) bool {
@@ -182,6 +198,9 @@ func newGateway(cfg config) (*gateway, error) {
 
 func (g *gateway) handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api/session/init", g.initSession)
+	mux.HandleFunc("/_gateway/browser.js", g.browser)
+	mux.HandleFunc("/_gateway/session-worker.js", g.browser)
 	mux.HandleFunc("/_gateway/login", g.login)
 	mux.HandleFunc("/_gateway/logout", g.logout)
 	mux.HandleFunc("/_gateway/verify", g.verify)
@@ -237,8 +256,87 @@ func (g *gateway) cookieSession(r *http.Request) string {
 }
 
 func (g *gateway) identity(r *http.Request) (sessionRecord, bool) {
-	record, ok, err := g.store.authenticate(g.cookieSession(r))
+	record, ok, err := g.store.authenticate(g.requestSession(r))
 	return record, err == nil && ok
+}
+
+func (g *gateway) requestSession(r *http.Request) string {
+	if values, exists := r.Header["Authorization"]; exists {
+		if len(values) != 1 {
+			return ""
+		}
+		parts := strings.Fields(values[0])
+		if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || len(parts[1]) != 43 {
+			return ""
+		}
+		return parts[1]
+	}
+	if websocket.IsWebSocketUpgrade(r) {
+		var token string
+		count := 0
+		for _, protocol := range websocket.Subprotocols(r) {
+			if value, ok := strings.CutPrefix(protocol, "gateway.token."); ok {
+				token = value
+				count++
+			}
+		}
+		if count != 0 {
+			if count != 1 || len(token) != 43 {
+				return ""
+			}
+			return token
+		}
+	}
+	return g.cookieSession(r)
+}
+
+func (g *gateway) initSession(w http.ResponseWriter, r *http.Request) {
+	g.noStore(w)
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !g.sameOrigin(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if !g.guestLimiter.allow() {
+		w.Header().Set("Retry-After", "60")
+		http.Error(w, "try again later", http.StatusTooManyRequests)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1))
+	if err != nil || len(body) != 0 {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	token, err := g.store.initGuest()
+	if err != nil {
+		http.Error(w, "authorization state unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	g.respondJSON(w, http.StatusCreated, map[string]any{
+		"token": token, "expires_in": int(sessionLifetime.Seconds()),
+	})
+}
+
+func (g *gateway) browser(w http.ResponseWriter, r *http.Request) {
+	g.noStore(w)
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	script := browserScript
+	if r.URL.Path == "/_gateway/session-worker.js" {
+		w.Header().Set("Service-Worker-Allowed", "/")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; connect-src 'self'")
+		script = sessionWorker
+	}
+	if r.Method == http.MethodGet {
+		_, _ = w.Write(script)
+	}
 }
 
 func (g *gateway) login(w http.ResponseWriter, r *http.Request) {
@@ -306,7 +404,7 @@ func (g *gateway) logout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	session := g.cookieSession(r)
+	session := g.requestSession(r)
 	record, ok := g.identity(r)
 	if err := g.store.logout(session); err != nil {
 		http.Error(w, "authorization state unavailable", http.StatusServiceUnavailable)
@@ -875,6 +973,14 @@ func (g *gateway) player(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if r.URL.Path == slot.prefix && r.Method == http.MethodGet &&
+		len(r.Header.Values("Authorization")) == 0 && !websocket.IsWebSocketUpgrade(r) {
+		g.noStore(w)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "base-uri 'self'; frame-ancestors 'none'; object-src 'none'")
+		_, _ = io.WriteString(w, `<!doctype html><meta charset="utf-8"><title>Connecting</title><p id="gateway-error">Connecting…</p><script src="/_gateway/browser.js" data-bootstrap></script>`)
+		return
+	}
 	record, ok := g.identity(r)
 	if !ok {
 		g.respondJSON(w, http.StatusUnauthorized, nil)
@@ -995,6 +1101,7 @@ func (g *gateway) proxyHTTP(w http.ResponseWriter, r *http.Request, slot *player
 		return
 	}
 	copySafeHeaders(request.Header, r.Header)
+	request.Header.Del("Accept-Encoding")
 	request.Host = target.Host
 	if authenticated {
 		request.Header.Set("Authorization", "Bearer "+grant.token)
@@ -1005,6 +1112,29 @@ func (g *gateway) proxyHTTP(w http.ResponseWriter, r *http.Request, slot *player
 		return
 	}
 	defer response.Body.Close()
+	if (r.URL.Path == slot.prefix || r.URL.Path == slot.prefix+"index.html") &&
+		r.Method == http.MethodGet && strings.HasPrefix(response.Header.Get("Content-Type"), "text/html") &&
+		response.StatusCode == http.StatusOK {
+		body, err := io.ReadAll(io.LimitReader(response.Body, 8<<20+1))
+		if err != nil || len(body) > 8<<20 {
+			http.Error(w, "upstream page unavailable", http.StatusBadGateway)
+			return
+		}
+		head := htmlHeadPattern.FindIndex(body)
+		if head == nil {
+			http.Error(w, "upstream page unavailable", http.StatusBadGateway)
+			return
+		}
+		body = append(append(append([]byte{}, body[:head[1]]...),
+			[]byte(`<script src="/_gateway/browser.js"></script>`)...), body[head[1]:]...)
+		copySafeHeaders(w.Header(), response.Header)
+		w.Header().Del("Content-Length")
+		w.Header().Del("Set-Cookie")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(response.StatusCode)
+		_, _ = w.Write(body)
+		return
+	}
 	copySafeHeaders(w.Header(), response.Header)
 	w.Header().Del("Set-Cookie")
 	w.WriteHeader(response.StatusCode)

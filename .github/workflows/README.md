@@ -81,10 +81,18 @@ manager retries; unit fixtures also exercise interrupted startup recovery.
 The test verifies the running manager uses the image built for that job. This
 does not exercise Cloudflare or live gameplay.
 
-`ci.yml` also exercises the optional client-key ForwardAuth overlay using the
+`ci.yml` also exercises the optional ownership gateway overlay using the
 locally built auth image, pinned Traefik and mock landing/player backends. It
 checks HTTP and WebSocket authentication, header sanitization and auth-service
 failure; it does not establish slot ownership, stream revocation or gameplay.
+
+The guest API/state and landing tests run with the unit suites. For the optional
+real-browser guest transport fixture, install the same Playwright version used
+by the screenshot job and run
+`GATEWAY_TEST_BROWSER=/path/to/chromium go test ./auth -run TestGuestBrowserFlow -v`.
+It verifies independent-tab tokens, authenticated player assets, fetch/XHR,
+WebSocket roles and reload against mock backends, not interactive gameplay or
+full Selkies UI compatibility.
 
 The launcher unit test uses a mock Wine executable to verify pager startup and
 configuration. Login and saving credentials are operator actions in the pager;

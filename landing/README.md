@@ -22,7 +22,11 @@ container health. Viewer occupancy indicates connected streaming sessions,
 not whether a player is using the game. Failed or stale observations remain
 unknown rather than being reported as open.
 
-With the optional authenticated gateway enabled, the page independently polls
+With the optional ownership gateway enabled, the page automatically initializes
+an anonymous guest token and keeps it in per-tab `sessionStorage`. No login is
+required; the token is not proof of a trusted user. See
+[`auth/README.md`](../auth/README.md) for expiry, browser requirements and the
+operator's admission-control responsibilities. The page independently polls
 its read-only ownership endpoint. Play, Reconnect, and Watch reflect ownership
 even when viewer occupancy differs; unknown ownership disables joining. An
 explicit action sends a join request, and the gateway determines the role and
@@ -34,8 +38,8 @@ is a viewer hint, not an access control boundary.
 
 In authenticated deployments the gateway polls Selkies with its existing
 per-slot master credentials and exposes only boolean or unknown occupancy at
-the authenticated `/_gateway/occupancy` endpoint. Credentials and session
-details never reach the landing page. Failed or stale observations remain
+the authenticated `/_gateway/occupancy` endpoint. Selkies credentials and player
+session details never reach the landing page. Failed or stale observations remain
 UNKNOWN and do not affect ownership or joining.
 
 ## Configuration
