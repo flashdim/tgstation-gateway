@@ -18,6 +18,18 @@ import server  # noqa: E402
 
 
 class LandingPageTest(unittest.TestCase):
+    def test_access_disclaimer_distinguishes_authenticated_and_local_deployments(
+        self,
+    ):
+        html = (LANDING / "index.html").read_text()
+        self.assertIn(
+            "Viewer counts do not indicate slot ownership. The authenticated "
+            "gateway enforces access when enabled; otherwise, protect player "
+            "routes with your own access controls.",
+            html,
+        )
+        self.assertNotIn("access is not enforced by this page", html)
+
     def test_static_page_and_slots_include_unavailable_status_without_configuration(
         self,
     ):

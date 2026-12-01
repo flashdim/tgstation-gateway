@@ -73,6 +73,8 @@ login. This tracks ownership, not trusted users or admission; protect the public
 initialization endpoint and player routes with any required external access
 controls. See [`auth/README.md`](auth/README.md) for token expiry, browser
 requirements, and legacy key-login compatibility.
+It also documents shutdown/recovery, secret rotation, retained player data and
+the operator-reported real-world fixed-slot verification.
 Do not expose backend networks or Docker access to players. Configure the
 operator's external network boundary and TLS before sharing either deployment.
 
@@ -147,5 +149,8 @@ their BYOND documents and data volumes are retained.
 The player image, landing page, manager, and optional auth gateway are
 experimental components. The project does not host a game server, provide
 multi-host orchestration, or automatically establish an external identity or
-TLS boundary. Interactive gameplay and full deployment compatibility remain
+TLS boundary. The operator reports real-world authenticated fixed-slot
+verification, including temporary per-slot token assignment; see the
+[verification record and operator runbook](auth/README.md#verification-record-and-repeat-checks).
+Interactive gameplay and compatibility across other deployments/browsers remain
 unverified. See [`ROADMAP.md`](ROADMAP.md) for goals and acceptance criteria.
