@@ -14,10 +14,13 @@ direct Traefik routes. The managed deployment is the supported deployment path
 for one or more slots, including a one-slot configuration. The manager starts
 persistent players but does not assign or authorize users. Landing polls configured
 private Selkies endpoints for viewer occupancy, with unknown status on failed
-or stale observations; this is fixture-tested, not verified in a real deployment.
-Landing links do not establish authenticated ownership or report container health. Routing and lifecycle
-fixtures use mock backends; a complete authenticated gameplay session and the
-operator's actual deployment remain unverified.
+or stale observations. The optional auth overlay adds ownership and
+controller/viewer enforcement; the operator reports real-world fixed-slot
+deployment verification, including per-slot temporary tokens, for #105.
+See [`auth/README.md`](auth/README.md) for the verification record and runbook.
+Landing links alone do not establish authenticated ownership or report
+container health. Fixture results and deployment verification do not establish
+complete authenticated gameplay or compatibility on other configurations.
 
 This is a private, self-hosted solution. Access control and connection security
 are the operator's responsibility outside the project. The gateway must still
@@ -173,8 +176,9 @@ External access controls remain required.
 
 This is the selected contract for [#48](https://github.com/flashdim/tgstation-gateway/issues/48)
 and its design issue [#99](https://github.com/flashdim/tgstation-gateway/issues/99).
-The role gateway and managed-stack integration are implemented on PR #112; full
-deployment and gameplay validation remains tracked separately. The deployment
+The role gateway and managed-stack integration are implemented on PR #112;
+the operator reports deployment verification for #105, while full gameplay
+validation remains separate. The deployment
 target is the managed fixed-slot stack; a player image instance is a per-slot
 building block, not a supported standalone deployment.
 
@@ -194,7 +198,7 @@ Each guest is its own owner; this is not user authentication or admission contro
 The player bridge preserves the token on HTTP/assets and WebSockets without
 shared cookies or URL credentials. The Chromium fixture verifies two-tab
 isolation and reconnect, not real Selkies/BYOND gameplay. See `auth/README.md`
-for browser prerequisites and manual deployment verification.
+for browser prerequisites, reported real-world verification and repeat checks.
 
 The previous key-login flow remains available for compatibility:
 
@@ -311,10 +315,14 @@ authorization-store failures also quarantine slots until tokens and streams
 are confirmed clear. Go fixture tests cover forged credentials and URLs,
 viewer-denied APIs, and cross-slot isolation.
 
-These checks do not verify browser media, the full BYOND player image,
-gameplay, two real slots or the operator's proxy/firewall configuration.
-[#105](https://github.com/flashdim/tgstation-gateway/issues/105) tracks full
-deployment validation; WebRTC and alternate transports remain out of scope.
+Those automated checks alone do not verify browser media, gameplay, two real
+slots or the operator's proxy/firewall configuration. For
+[#105](https://github.com/flashdim/tgstation-gateway/issues/105), the operator
+subsequently confirmed real-world deployment results and per-slot temporary
+token assignment. The [operator runbook](auth/README.md) records that report,
+repeat checks and missing environment/timing details; full gameplay and broad
+browser compatibility remain unverified. WebRTC and alternate transports
+remain out of scope.
 
 #### Trust boundary and follow-up
 
@@ -350,7 +358,8 @@ atomic join; [#102](https://github.com/flashdim/tgstation-gateway/issues/102)
 presence and release; [#103](https://github.com/flashdim/tgstation-gateway/issues/103)
 stream enforcement (implemented on PR #112); [#104](https://github.com/flashdim/tgstation-gateway/issues/104)
 landing; [#105](https://github.com/flashdim/tgstation-gateway/issues/105)
-deployment validation.
+deployment validation (operator-reported verification documented in
+`auth/README.md`, including per-slot temporary tokens).
 
 ## 4. Private deployment readiness
 
