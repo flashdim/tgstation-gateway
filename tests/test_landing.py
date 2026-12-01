@@ -1112,6 +1112,15 @@ setImmediate(() => (async () => {
             css.index("@keyframes slot-expiring"),
         )
 
+    def test_slot_action_group_stacks_within_forty_percent_of_button(self):
+        css = (LANDING / "style.css").read_text()
+        self.assertRegex(
+            css,
+            r"\.slot-action-group \{[^}]*flex-direction: column;[^}]*"
+            r"max-width: 40%;[^}]*text-align: center;",
+        )
+        self.assertRegex(css, r"\.slot-action \{[^}]*overflow-wrap: anywhere;")
+
     def test_invalid_configuration_is_not_linked(self):
         result = self.render(
             [

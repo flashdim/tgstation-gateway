@@ -141,12 +141,12 @@ header > p:last-child { color: #b6c1d5; margin: 0; }
 .slot-status.in-use { color: #ff5261; }
 .slot:hover .slot-status.in-use, .slot:focus-visible .slot-status.in-use { color: #ff7883; }
 .slot-status.unknown { color: #ffcd80; }
-.slot-action-group { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; margin-left: auto; }
+.slot-action-group { display: flex; flex-direction: column; align-items: center; gap: 4px; flex: 0 1 auto; max-width: 40%; min-width: 0; margin-left: auto; text-align: center; }
 .slot-icon { font-size: 2rem; line-height: 1; }
 .slot-error { color: #ff7883; font-size: .75rem; }
 .slot:disabled { cursor: not-allowed; }
 .slot strong { font-size: 1rem; }
-.slot-action { color: #c2ccdc; font-size: .75rem; white-space: nowrap; }
+.slot-action { color: #c2ccdc; font-size: .75rem; overflow-wrap: anywhere; }
 .notice { padding: 16px; border: 1px solid #f3b965; border-radius: 6px; background: #3b2b21; }
 footer { position: relative; z-index: 4; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 6px 24px; padding: 10px 16px; color: #a7b3c9; font-size: .8rem; line-height: 1.5; pointer-events: none; }
 footer p { margin: 0; padding: 2px 4px; background: #080d1a; }
