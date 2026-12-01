@@ -1100,7 +1100,7 @@ setImmediate(() => (async () => {
         self.assertIn(".slot-status.open { color: #54ed91; }", css)
         self.assertIn(".slot-status.in-use { color: #ff5261; }", css)
         self.assertIn(".slot.playable { background: #19452d; }", css)
-        self.assertIn(".slot.occupied { background: #554715; }", css)
+        self.assertIn(".slot.occupied { background: #302808; }", css)
         self.assertIn(
             ".slot.expiring { animation: slot-expiring 1.2s ease-in-out infinite alternate; }",
             css,
