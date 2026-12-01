@@ -109,11 +109,21 @@ func TestGuestBrowserFlow(t *testing.T) {
 	xhr.open("GET", "api/sessions");
 	xhr.onload = () => {window.fixtureXHR = xhr.status;};
 	xhr.send();
-	const ws = new WebSocket(location.origin.replace(/^http/, "ws") + location.pathname + "api/websockets", ["selkies"]);
-	ws.onmessage = event => {
-	  window.fixtureRole = JSON.parse(event.data.split(",").slice(1).join(",")).role;
-	  window.fixtureProtocol = ws.protocol;
-	};`)
+	const socketURL = location.origin.replace(/^http/, "ws") + location.pathname + "api/websockets";
+	const received = (data, protocol) => {
+	  window.fixtureRole = JSON.parse(data.split(",").slice(1).join(",")).role;
+	  window.fixtureProtocol = protocol;
+	};
+	if (window.fixtureUseWorker) {
+	  const source = 'onmessage = e => { const ws = new WebSocket(e.data.url, e.data.protocols); ' +
+	    'ws.onmessage = m => postMessage({data: m.data, protocol: ws.protocol}); };';
+	  const worker = new Worker(URL.createObjectURL(new Blob([source], {type: "text/javascript"})));
+	  worker.onmessage = event => received(event.data.data, event.data.protocol);
+	  worker.postMessage({type: "open", url: socketURL, primary: true, protocols: ["selkies"]});
+	} else {
+	  const ws = new WebSocket(socketURL, ["selkies"]);
+	  ws.onmessage = event => received(event.data, ws.protocol);
+	}`)
 		default:
 			r.Header.Set("Origin", "https://gateway.test")
 			f.fake.ServeHTTP(w, r)
@@ -159,6 +169,7 @@ with sync_playwright() as p:
         page.on("requestfailed", lambda request: print("Failed:", request.url, request.failure, flush=True))
         page.goto(os.environ["GATEWAY_TEST_URL"])
         page.wait_for_function("document.querySelector('.slot')?.disabled === false")
+    second.add_init_script("window.fixtureUseWorker = true")
     key = "sessionStorage.getItem('gateway_session_token')"
     assert first.evaluate(key) != second.evaluate(key)
     assert not context.cookies()

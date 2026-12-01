@@ -8,17 +8,34 @@
     }
   });
 
+  const withToken = (url, protocols) => {
+    const target = new URL(url, location.href);
+    const selected = typeof protocols === "string" ? [protocols] : [...protocols];
+    if (target.origin === location.origin.replace(/^http/, "ws") &&
+        playerPath.test(target.pathname) && token() &&
+        !selected.some(protocol => protocol.startsWith("gateway.token."))) {
+      selected.push(`gateway.token.${token()}`);
+    }
+    return selected;
+  };
+
   const NativeWebSocket = window.gatewayNativeWebSocket ||= window.WebSocket;
   window.WebSocket = class extends NativeWebSocket {
     constructor(url, protocols = []) {
-      const target = new URL(url, location.href);
-      const selected = typeof protocols === "string" ? [protocols] : [...protocols];
-      if (target.origin === location.origin.replace(/^http/, "ws") &&
-          playerPath.test(target.pathname) && token()) {
-        selected.push(`gateway.token.${token()}`);
-      }
-      super(url, selected);
+      super(url, withToken(url, protocols));
     }
+  };
+
+  // Selkies opens its stream socket in a Web Worker by default, passing the
+  // URL and subprotocols in an {type: "open"} message.
+  const nativePostMessage = window.gatewayNativeWorkerPostMessage ||= Worker.prototype.postMessage;
+  Worker.prototype.postMessage = function (message, ...rest) {
+    if (message?.type === "open" && typeof message.url === "string" &&
+        (message.protocols === undefined || Array.isArray(message.protocols)) &&
+        URL.canParse(message.url, location.href)) {
+      message = {...message, protocols: withToken(message.url, message.protocols ?? [])};
+    }
+    return nativePostMessage.call(this, message, ...rest);
   };
 
   if (!document.currentScript.hasAttribute("data-bootstrap")) return;

@@ -38,7 +38,10 @@ tab's token. The slot root serves only a bootstrap page without credentials;
 all backend assets and APIs still require a valid session. The gateway injects
 the browser bridge before player scripts in the authenticated HTML entrypoint.
 Browser WebSockets cannot set an Authorization header, so the bridge instead
-uses the `gateway.token.<token>` subprotocol. The gateway consumes it and sends
+uses the `gateway.token.<token>` subprotocol. Selkies opens its stream socket
+in a Web Worker by default, so the bridge also adds the subprotocol to the
+Selkies socket worker's `open` message; a Selkies client that changes that
+message format will be rejected with 401. The gateway consumes the subprotocol and sends
 only its own role-scoped Selkies credential upstream. Tokens are never placed
 in URLs or shared browser cookies. HTTPS, JavaScript, session storage and service
 workers are required; browsers that block these fail closed.
