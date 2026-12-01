@@ -18,6 +18,11 @@ runtime, BYOND, and the project's launch and session scripts in
 - The remaining scripts and desktop files configure Plasma, X11 integration,
   health checks, and the Reset Session action.
 
+The image purges optional desktop applications shipped by the Selkies base
+before installing runtime dependencies. This keeps the KDE6/XWayland, Selkies,
+audio, Proton Wine, Winetricks, WebView2, BYOND, and graphics pieces needed by
+the player while avoiding unrelated desktop software.
+
 The manager creates one player container and isolated persistent data volumes
 per slot. The player image does not host a game server. Its active Wine runtime
 is checksum-pinned Proton Wine; Ubuntu Wine packages provide runtime

@@ -48,11 +48,30 @@ APP_PACKAGES = {
 class ImagePackagesTest(unittest.TestCase):
     def test_removes_installed_unneeded_apps(self):
         dockerfile = (ROOT / "player/Dockerfile").read_text()
-        self.assertIn("apt-get remove -y $removable_packages", dockerfile)
+        self.assertIn("apt-get purge -y $removable_packages", dockerfile)
         package_filter = re.search(r"\$2 ~ /\^\(([^)]*)\)\$/", dockerfile).group(1)
         self.assertEqual(set(package_filter.split("|")), APP_PACKAGES)
         self.assertIn("$2 ~ /^libreoffice/", dockerfile)
         self.assertIn('$1 == "installed"', dockerfile)
+
+    def test_keeps_minimal_player_runtime_dependencies(self):
+        dockerfile = (ROOT / "player/Dockerfile").read_text()
+        install = re.search(
+            r"apt-get install -y --no-install-recommends \\\n(.*?);",
+            dockerfile,
+            re.S,
+        ).group(1)
+        for package in (
+            '"wine=$WINE_PACKAGE_VERSION"',
+            '"wine32:i386=$WINE_PACKAGE_VERSION"',
+            '"wine64=$WINE_PACKAGE_VERSION"',
+            "libfreetype6:i386",
+            "libfontconfig1:i386",
+            "libvulkan1:i386",
+        ):
+            with self.subTest(package=package):
+                self.assertIn(package, install)
+        self.assertIn("apt-get autoremove --purge -y", dockerfile)
 
     def run_package_layer(self, installed="", fail_apt="", fail_hold=False):
         dockerfile = (ROOT / "player/Dockerfile").read_text()
@@ -100,7 +119,7 @@ class ImagePackagesTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(
                     [
-                        command.startswith("apt-get remove ") for command in commands
+                        command.startswith("apt-get purge ") for command in commands
                     ].count(True),
                     bool(installed),
                 )
@@ -119,7 +138,7 @@ class ImagePackagesTest(unittest.TestCase):
                     for i, command in enumerate(commands)
                     if command.startswith("apt-get install ")
                 )
-                autoremove = commands.index("apt-get autoremove -y")
+                autoremove = commands.index("apt-get autoremove --purge -y")
                 clean = commands.index("apt-get clean")
                 self.assertLess(remove_sources, update)
                 self.assertLess(update, hold)
