@@ -34,45 +34,93 @@
         card.rel = "noopener noreferrer";
       }
 
+      const details = document.createElement("span");
+      details.className = "slot-details";
+      const account = document.createElement("strong");
+      account.textContent = slot.account;
+      const status = document.createElement("span");
+      status.className = "slot-status";
+      status.setAttribute("role", "status");
+      status.setAttribute("aria-live", "polite");
+      const ownershipError = document.createElement("span");
+      ownershipError.className = "slot-error";
+      ownershipError.setAttribute("role", "status");
+      const actionGroup = document.createElement("span");
+      actionGroup.className = "slot-action-group";
       const icon = document.createElement("span");
       icon.className = "slot-icon";
       icon.setAttribute("aria-hidden", "true");
-      icon.textContent = "+";
-
-      const details = document.createElement("span");
-      details.className = "slot-details";
-      const status = document.createElement("span");
-      status.setAttribute("role", "status");
-      status.setAttribute("aria-live", "polite");
-      const account = document.createElement("strong");
-      account.textContent = slot.account;
       const action = document.createElement("span");
       action.className = "slot-action";
-      const ownershipStatus = document.createElement("span");
-      ownershipStatus.className = "slot-ownership";
       let currentOwnership = "unknown";
+      let currentOccupancy = null;
+      let idleUntil = null;
       let connecting = false;
-      const updateOccupancy = value => {
-        const known = typeof value === "boolean";
-        status.className = `slot-status ${known ? (value ? "in-use" : "open") : "unknown"}`;
-        status.textContent = `SLOT [${known ? (value ? "IN USE" : "OPEN") : "UNKNOWN"}]`;
-        if (!window.GATEWAY_AUTH_ENABLED) {
-          card.href = value === true ? watchUrl.href : url.href;
-          action.textContent = known ? (value ? "Watch" : "Play") : "Open player";
+      const formatIdle = () => {
+        const remaining = Math.max(0, Math.ceil((idleUntil - Date.now()) / 1000));
+        const minutes = String(Math.floor(remaining / 60)).padStart(2, "0");
+        const seconds = String(remaining % 60).padStart(2, "0");
+        return `idle...${minutes}:${seconds}`;
+      };
+      const updateAction = () => {
+        if (window.GATEWAY_AUTH_ENABLED) {
+          action.textContent = connecting ? "Connecting…"
+            : currentOwnership === "free" ? "Play"
+              : currentOwnership === "yours"
+                ? idleUntil === null ? "Reconnect" : formatIdle()
+                : currentOwnership === "occupied" ? "Watch" : "Unavailable";
+        } else {
+          action.textContent = typeof currentOccupancy === "boolean"
+            ? currentOccupancy ? "Watch" : "Play"
+            : "Open player";
         }
       };
-      const updateOwnership = value => {
+      const updateCardState = state => {
+        card.className = `slot ${state}`;
+      };
+      const updateOccupancy = value => {
+        if (window.GATEWAY_AUTH_ENABLED) return;
+        currentOccupancy = value;
+        const known = typeof value === "boolean";
+        const label = known ? (value ? "IN USE" : "OPEN") : "UNKNOWN";
+        updateCardState(known ? (value ? "occupied" : "playable") : "unknown");
+        status.className = `slot-status ${known ? (value ? "in-use" : "open") : "unknown"}`;
+        status.textContent = `Slot is [${label}]`;
+        icon.textContent = known ? (value ? "🔎" : "🎮") : "❔";
+        card.href = value === true ? watchUrl.href : url.href;
+        updateAction();
+      };
+      const updateOwnership = (value, seconds = undefined) => {
         currentOwnership = value;
-        const known = ["free", "yours", "occupied"].includes(value);
-        ownershipStatus.textContent = `OWNERSHIP [${known ? value.toUpperCase() : "UNKNOWN"}]`;
+        if (seconds !== undefined) {
+          idleUntil = Number.isSafeInteger(seconds) && seconds >= 0
+            ? Date.now() + seconds * 1000 : null;
+        }
+        const labels = {free: "OPEN", yours: "YOURS", occupied: "IN USE"};
+        const known = Object.hasOwn(labels, value);
+        if (known) ownershipError.textContent = "";
+        updateCardState(value === "free" ? "playable"
+          : value === "occupied" || value === "yours" && idleUntil === null ? "occupied"
+            : value === "yours" ? "expiring" : "unknown");
+        status.className = `slot-status ${value === "free" ? "open"
+          : value === "occupied" ? "in-use" : value === "yours" ? "yours" : "unknown"}`;
+        status.textContent = `Slot is [${known ? labels[value] : "UNKNOWN"}]`;
+        icon.textContent = value === "free" || value === "yours" && idleUntil === null ? "🎮"
+          : value === "yours" ? "⏳"
+            : value === "occupied" ? "🔎" : "❔";
         card.disabled = !known || connecting;
-        action.textContent = connecting ? "Connecting…"
-          : value === "free" ? "Play"
-            : value === "yours" ? "Reconnect"
-              : value === "occupied" ? "Watch" : "Unavailable";
+        updateAction();
       };
       updateOccupancy(slot.in_use);
-      updates.set(slot.account, { updateOccupancy, updateOwnership });
+      updates.set(slot.account, {
+        updateOccupancy,
+        updateOwnership,
+        updateCountdown: () => {
+          if (currentOwnership === "yours" && idleUntil !== null && !connecting) {
+            updateAction();
+          }
+        },
+      });
       if (window.GATEWAY_AUTH_ENABLED) {
         updateOwnership("unknown");
         card.addEventListener("click", async () => {
@@ -103,8 +151,9 @@
             }
             window.location.assign(destination.href);
           } catch (error) {
-            currentOwnership = "unknown";
-            ownershipStatus.textContent = error.message || "Could not join this slot.";
+            updateOwnership("unknown", null);
+            ownershipError.textContent = error.message || "Could not join this slot.";
+            details.append(ownershipError);
           } finally {
             connecting = false;
             card.removeAttribute("aria-busy");
@@ -117,17 +166,17 @@
           }
         });
       }
-      details.append(status, account);
-      if (window.GATEWAY_AUTH_ENABLED) details.append(ownershipStatus);
-      details.append(action);
-
-      const arrow = document.createElement("span");
-      arrow.className = "arrow";
-      arrow.setAttribute("aria-hidden", "true");
-      arrow.textContent = "→";
-      card.append(icon, details, arrow);
+      details.append(account, status);
+      actionGroup.append(icon, action);
+      card.append(details, actionGroup);
       list.append(card);
     }
+  }
+
+  if (window.GATEWAY_AUTH_ENABLED) {
+    setInterval(() => {
+      for (const update of updates.values()) update.updateCountdown();
+    }, 1000);
   }
 
   if (invalid) {
@@ -150,12 +199,23 @@
           return;
         }
         if (!response.ok) throw new Error("Ownership unavailable");
-        const ownership = await response.json();
-        if (!ownership || typeof ownership !== "object" || Array.isArray(ownership) ||
-            Object.values(ownership).some(value => !["free", "yours", "occupied", "unknown"].includes(value))) {
+        const snapshot = await response.json();
+        if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot) ||
+            !snapshot.ownership || typeof snapshot.ownership !== "object" ||
+            Array.isArray(snapshot.ownership) ||
+            !snapshot.idle_seconds || typeof snapshot.idle_seconds !== "object" ||
+            Array.isArray(snapshot.idle_seconds) ||
+            Object.values(snapshot.ownership).some(value => !["free", "yours", "occupied", "unknown"].includes(value)) ||
+            Object.values(snapshot.idle_seconds).some(value => value !== null &&
+              (!Number.isSafeInteger(value) || value < 0))) {
           throw new Error("Invalid ownership status");
         }
-        for (const [account, update] of updates) update.updateOwnership(ownership[account] || "unknown");
+        for (const [account, update] of updates) {
+          update.updateOwnership(
+            snapshot.ownership[account] || "unknown",
+            snapshot.idle_seconds[account] ?? null,
+          );
+        }
       } catch {
         for (const update of updates.values()) update.updateOwnership("unknown");
       }

@@ -332,22 +332,33 @@ func (g *gateway) ownership(w http.ResponseWriter, r *http.Request) {
 		g.respondJSON(w, http.StatusUnauthorized, nil)
 		return
 	}
-	result := make(map[string]string, len(g.slots))
+	ownership := make(map[string]string, len(g.slots))
+	idleSeconds := make(map[string]*int, len(g.slots))
 	for name, slot := range g.slots {
 		slot.mu.Lock()
 		switch {
 		case slot.quarantined:
-			result[name] = "unknown"
+			ownership[name] = "unknown"
 		case slot.owner == "":
-			result[name] = "free"
+			ownership[name] = "free"
 		case slot.owner == record.ClientID:
-			result[name] = "yours"
+			ownership[name] = "yours"
+			if g.controllerConnections(slot) == 0 && !slot.connectUntil.IsZero() {
+				seconds := int((time.Until(slot.connectUntil) + time.Second - 1) / time.Second)
+				if seconds < 0 {
+					seconds = 0
+				}
+				idleSeconds[name] = &seconds
+			}
 		default:
-			result[name] = "occupied"
+			ownership[name] = "occupied"
 		}
 		slot.mu.Unlock()
 	}
-	g.respondJSON(w, http.StatusOK, result)
+	g.respondJSON(w, http.StatusOK, map[string]any{
+		"ownership":    ownership,
+		"idle_seconds": idleSeconds,
+	})
 }
 
 func (g *gateway) occupancy(w http.ResponseWriter, r *http.Request) {

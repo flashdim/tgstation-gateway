@@ -26,9 +26,11 @@ With the optional authenticated gateway enabled, the page independently polls
 its read-only ownership endpoint. Play, Reconnect, and Watch reflect ownership
 even when viewer occupancy differs; unknown ownership disables joining. An
 explicit action sends a join request, and the gateway determines the role and
-authorized same-origin stream route. Status and asset requests do not claim a
-slot. Without the optional gateway, links retain their local-only behavior:
-`#shared` is a viewer hint, not an access control boundary.
+authorized same-origin stream route. The owner sees the server-reported
+reconnect countdown while no controller is connected; it reaches zero when the
+gateway closes the idle slot. Status and asset requests do not claim a slot.
+Without the optional gateway, links retain their local-only behavior: `#shared`
+is a viewer hint, not an access control boundary.
 
 In authenticated deployments the gateway polls Selkies with its existing
 per-slot master credentials and exposes only boolean or unknown occupancy at

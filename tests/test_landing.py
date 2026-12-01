@@ -696,7 +696,7 @@ class Element {
 const list = new Element("div");
 const error = new Element("p");
 const context = {
-  URL,
+  URL, Date,
   window: {GATEWAY_AUTH_ENABLED: process.env.GATEWAY_TEST_AUTH === "true",
            location: {assign: value => {context.location = value;}}},
   fetch: async url => ({
@@ -709,6 +709,7 @@ const context = {
   }),
   AbortSignal: {timeout: () => ({})},
   setTimeout: () => {},
+  setInterval: () => {},
   document: {
     baseURI: "https://gateway.example/landing/",
     getElementById: id => id === "slots" ? list : error,
@@ -750,7 +751,7 @@ setImmediate(() => process.stdout.write(JSON.stringify({list, error})));
         card = result["list"]["children"][0]
         self.assertEqual(card["href"], "http://localhost:8080/")
         self.assertEqual(
-            card["children"][1]["children"][1]["textContent"], "LGplayer01"
+            card["children"][0]["children"][0]["textContent"], "LGplayer01"
         )
         self.assertTrue(result["error"]["hidden"])
 
@@ -851,20 +852,26 @@ setImmediate(() => process.stdout.write(JSON.stringify({list, error})));
         first, second = result["list"]["children"]
         self.assertEqual(first["href"], "https://gateway.example/player/1?x=1")
         self.assertEqual(second["href"], "https://player.example/2?x=1#shared")
+        self.assertEqual(first["className"], "slot playable")
+        self.assertEqual(second["className"], "slot occupied")
         for card in (first, second):
             self.assertEqual(card["target"], "_blank")
             self.assertEqual(card["rel"], "noopener noreferrer")
             self.assertEqual(
-                card["children"][1]["children"][0]["textContent"],
-                "SLOT [OPEN]" if card is first else "SLOT [IN USE]",
+                card["children"][0]["children"][1]["textContent"],
+                "Slot is [OPEN]" if card is first else "Slot is [IN USE]",
             )
             self.assertEqual(
-                card["children"][1]["children"][0]["className"],
+                card["children"][0]["children"][1]["className"],
                 "slot-status open" if card is first else "slot-status in-use",
             )
             self.assertEqual(
-                card["children"][1]["children"][2]["textContent"],
+                card["children"][1]["children"][1]["textContent"],
                 "Play" if card is first else "Watch",
+            )
+            self.assertEqual(
+                card["children"][1]["children"][0]["textContent"],
+                "🎮" if card is first else "🔎",
             )
         self.assertTrue(result["error"]["hidden"])
 
@@ -874,25 +881,39 @@ setImmediate(() => process.stdout.write(JSON.stringify({list, error})));
                 {"account": "LGplayer01", "url": "/LGplayer01/", "in_use": False},
                 {"account": "LGplayer02", "url": "/LGplayer02/", "in_use": True},
                 {"account": "LGplayer03", "url": "/LGplayer03/", "in_use": None},
+                {"account": "LGplayer04", "url": "/LGplayer04/", "in_use": None},
             ],
             ownership={
-                "LGplayer01": "free",
-                "LGplayer02": "yours",
-                "LGplayer03": "occupied",
+                "ownership": {
+                    "LGplayer01": "free",
+                    "LGplayer02": "yours",
+                    "LGplayer03": "occupied",
+                    "LGplayer04": "yours",
+                },
+                "idle_seconds": {"LGplayer02": 74},
             },
         )
         cards = result["list"]["children"]
         self.assertEqual(
+            [card["className"] for card in cards],
+            ["slot playable", "slot expiring", "slot occupied", "slot occupied"],
+        )
+        self.assertEqual(
+            [card["children"][0]["children"][1]["textContent"] for card in cards],
+            [
+                "Slot is [OPEN]",
+                "Slot is [YOURS]",
+                "Slot is [IN USE]",
+                "Slot is [YOURS]",
+            ],
+        )
+        self.assertEqual(
             [card["children"][1]["children"][0]["textContent"] for card in cards],
-            ["SLOT [OPEN]", "SLOT [IN USE]", "SLOT [UNKNOWN]"],
+            ["🎮", "⏳", "🔎", "🎮"],
         )
         self.assertEqual(
-            [card["children"][1]["children"][2]["textContent"] for card in cards],
-            ["OWNERSHIP [FREE]", "OWNERSHIP [YOURS]", "OWNERSHIP [OCCUPIED]"],
-        )
-        self.assertEqual(
-            [card["children"][1]["children"][3]["textContent"] for card in cards],
-            ["Play", "Reconnect", "Watch"],
+            [card["children"][1]["children"][1]["textContent"] for card in cards],
+            ["Play", "idle...01:14", "Watch", "Reconnect"],
         )
         self.assertTrue(
             all(card["tag"] == "button" and "href" not in card for card in cards)
@@ -911,19 +932,25 @@ class Element {
   addEventListener(name, callback) { this[name] = callback; }
 }
 const list = new Element("div"), error = new Element("p"), timers = [], calls = [], navigations = [];
+let now = Date.now(), tick;
 const slots = [1, 2, 3, 4].map(n => ({account: `player${n}`, url: `/player${n}/`, in_use: true}));
-let ownership = {player1: "free", player2: "yours", player3: "occupied", player4: "unknown"};
+let ownership = {
+  ownership: {player1: "free", player2: "yours", player3: "occupied", player4: "unknown"},
+  idle_seconds: {player2: 30},
+};
 let occupancy = Object.fromEntries(slots.map(slot => [slot.account, slot.in_use]));
 let joinResult = {role: "controller", stream_path: "/player1/"};
 let joinStatus = 200, ownershipStatus = 200, occupancyFails = false;
 let pendingJoin;
 const context = {
   URL, AbortSignal: {timeout: () => ({})},
+  Date: class extends Date { static now() { return now; } },
   window: {GATEWAY_AUTH_ENABLED: true, GATEWAY_SLOTS: slots,
     location: {origin: "https://gateway", assign: value => navigations.push(value)}},
   document: {baseURI: "https://gateway/", getElementById: id => id === "slots" ? list : error,
     createElement: tag => new Element(tag)},
   setTimeout: callback => timers.push(callback),
+  setInterval: (callback, delay) => { assert.equal(delay, 1000); tick = callback; },
   fetch: async (url, options) => {
     calls.push([url, options]);
     if (url === "/_gateway/ownership") {
@@ -939,13 +966,17 @@ const context = {
 };
 vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), context);
 const cards = list.children;
-const labels = index => cards.map(card => card.children[1].children[index].textContent);
+const labels = () => cards.map(card => card.children[0].children[1].textContent);
+const actions = () => cards.map(card => card.children[1].children[1].textContent);
 const refresh = async () => { await timers.shift()(); };
 const join = async index => cards[index].click();
 setImmediate(() => (async () => {
   assert.deepEqual(calls.map(call => call[0]), ["/_gateway/ownership", "/_gateway/occupancy"]);
-  assert.deepEqual(labels(0), Array(4).fill("SLOT [IN USE]"));
-  assert.deepEqual(labels(3), ["Play", "Reconnect", "Watch", "Unavailable"]);
+  assert.deepEqual(labels(), ["Slot is [OPEN]", "Slot is [YOURS]", "Slot is [IN USE]", "Slot is [UNKNOWN]"]);
+  assert.deepEqual(actions(), ["Play", "idle...00:30", "Watch", "Unavailable"]);
+  now += 1000;
+  tick();
+  assert.equal(actions()[1], "idle...00:29");
   assert.deepEqual(cards.map(card => card.disabled), [false, false, false, true]);
   assert.equal(calls[1][1].credentials, "same-origin");
   assert.ok(cards.every(card => card.tag === "button" && !card.href));
@@ -971,28 +1002,30 @@ setImmediate(() => (async () => {
 
   occupancyFails = true;
   await refresh();
-  assert.deepEqual(labels(0), Array(4).fill("SLOT [UNKNOWN]"));
-  assert.deepEqual(labels(3), ["Play", "Reconnect", "Watch", "Unavailable"]);
+  assert.deepEqual(labels(), ["Slot is [OPEN]", "Slot is [YOURS]", "Slot is [IN USE]", "Slot is [UNKNOWN]"]);
   occupancyFails = false;
   occupancy = {player1: false, player2: true, player3: null};
   await refresh();
-  assert.deepEqual(labels(0), ["SLOT [OPEN]", "SLOT [IN USE]", "SLOT [UNKNOWN]", "SLOT [UNKNOWN]"]);
+  assert.deepEqual(labels(), ["Slot is [OPEN]", "Slot is [YOURS]", "Slot is [IN USE]", "Slot is [UNKNOWN]"]);
   occupancy = {player1: "invalid"};
   await refresh();
-  assert.deepEqual(labels(0), Array(4).fill("SLOT [UNKNOWN]"));
+  assert.deepEqual(labels(), ["Slot is [OPEN]", "Slot is [YOURS]", "Slot is [IN USE]", "Slot is [UNKNOWN]"]);
   ownershipStatus = 503;
   occupancy = Object.fromEntries(slots.map(slot => [slot.account, slot.in_use]));
   await refresh();
-  assert.deepEqual(labels(0), Array(4).fill("SLOT [IN USE]"));
+  assert.deepEqual(labels(), Array(4).fill("Slot is [UNKNOWN]"));
   assert.ok(cards.every(card => card.disabled));
   const count = calls.length;
   await join(0);
   assert.equal(calls.length, count);
   ownershipStatus = 200;
-  ownership = {player1: "unexpected"};
+  ownership = {ownership: {player1: "unexpected"}, idle_seconds: {}};
   await refresh();
   assert.ok(cards.every(card => card.disabled));
-  ownership = {player1: "free", player2: "yours", player3: "occupied"};
+  ownership = {
+    ownership: {player1: "free", player2: "yours", player3: "occupied"},
+    idle_seconds: {player2: 30},
+  };
   await refresh();
   assert.equal(cards[3].disabled, true);
 
@@ -1047,15 +1080,15 @@ setImmediate(() => (async () => {
                 )
                 card = result["list"]["children"][0]
                 self.assertEqual(
-                    card["children"][1]["children"][0]["textContent"],
-                    "SLOT [UNKNOWN]",
+                    card["children"][0]["children"][1]["textContent"],
+                    "Slot is [UNKNOWN]",
                 )
                 self.assertEqual(
-                    card["children"][1]["children"][0]["className"],
+                    card["children"][0]["children"][1]["className"],
                     "slot-status unknown",
                 )
                 self.assertEqual(
-                    card["children"][1]["children"][2]["textContent"], "Open player"
+                    card["children"][1]["children"][1]["textContent"], "Open player"
                 )
                 self.assertEqual(card["href"], "https://gateway.example/player/01/")
                 self.assertEqual(card["tag"], "a")
@@ -1066,6 +1099,27 @@ setImmediate(() => (async () => {
         self.assertRegex(css, r"\.slot-status \{[^}]*font-weight: 800;")
         self.assertIn(".slot-status.open { color: #54ed91; }", css)
         self.assertIn(".slot-status.in-use { color: #ff5261; }", css)
+        self.assertIn(".slot.playable { background: #19452d; }", css)
+        self.assertIn(".slot.occupied { background: #302808; }", css)
+        self.assertIn(
+            ".slot.expiring { animation: slot-expiring 1.2s ease-in-out infinite alternate; }",
+            css,
+        )
+        self.assertIn("@keyframes slot-expiring", css)
+        self.assertIn(".slot.expiring { animation: none; background: #66551a; }", css)
+        self.assertGreater(
+            css.index(".slot.expiring { animation: none"),
+            css.index("@keyframes slot-expiring"),
+        )
+
+    def test_slot_action_group_stacks_within_forty_percent_of_button(self):
+        css = (LANDING / "style.css").read_text()
+        self.assertRegex(
+            css,
+            r"\.slot-action-group \{[^}]*flex-direction: column;[^}]*"
+            r"max-width: 40%;[^}]*text-align: center;",
+        )
+        self.assertRegex(css, r"\.slot-action \{[^}]*overflow-wrap: anywhere;")
 
     def test_invalid_configuration_is_not_linked(self):
         result = self.render(
@@ -1083,7 +1137,7 @@ setImmediate(() => (async () => {
         self.assertFalse(result["error"]["hidden"])
         self.assertEqual(len(result["list"]["children"]), 1)
         self.assertEqual(
-            result["list"]["children"][0]["children"][1]["children"][1]["textContent"],
+            result["list"]["children"][0]["children"][0]["children"][0]["textContent"],
             "<img src=x>",
         )
         for slots in ([], None):

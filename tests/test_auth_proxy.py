@@ -348,9 +348,17 @@ class AuthProxyTest(unittest.TestCase):
             },
         )
         self.assertEqual(status, 200)
-        status, _, ownership = self.request("/_gateway/ownership", headers=forged)
+        status, headers, ownership = self.request("/_gateway/ownership", headers=forged)
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(ownership), {"LGplayer01": "yours"})
+        self.assertEqual(headers["cache-control"], "no-store")
+        snapshot = json.loads(ownership)
+        self.assertEqual(set(snapshot), {"ownership", "idle_seconds"})
+        self.assertEqual(snapshot["ownership"], {"LGplayer01": "yours"})
+        self.assertEqual(set(snapshot["idle_seconds"]), {"LGplayer01"})
+        countdown = snapshot["idle_seconds"]["LGplayer01"]
+        self.assertIs(type(countdown), int)
+        self.assertGreaterEqual(countdown, 0)
+        self.assertLessEqual(countdown, 30)
 
         status, headers, message = self.request(
             "/LGplayer01/api/websockets?token=forged",
@@ -365,6 +373,14 @@ class AuthProxyTest(unittest.TestCase):
 
         _, viewer_key = self.issue_key()
         viewer_cookie = self.login(viewer_key)
+        status, _, ownership = self.request(
+            "/_gateway/ownership", headers={"Cookie": viewer_cookie}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            json.loads(ownership),
+            {"ownership": {"LGplayer01": "occupied"}, "idle_seconds": {}},
+        )
         status, _, _ = self.request(
             "/slots/LGplayer01/join",
             method="POST",

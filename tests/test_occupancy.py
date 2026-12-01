@@ -316,34 +316,39 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), {
   },
   setTimeout: (callback, delay) => {assert.equal(delay, 5000); callbacks.push(callback);},
 });
-const labels = () => list.children.map(card => card.children[1].children[0].textContent);
-const actions = () => list.children.map(card => card.children[1].children[2].textContent);
+const labels = () => list.children.map(card => card.children[0].children[1].textContent);
+const actions = () => list.children.map(card => card.children[1].children[1].textContent);
 const hrefs = () => list.children.map(card => card.href);
+const states = () => list.children.map(card => card.className);
 setImmediate(async () => {
-  assert.deepEqual(labels(), ["SLOT [IN USE]", "SLOT [OPEN]", "SLOT [OPEN]"]);
+  assert.deepEqual(labels(), ["Slot is [IN USE]", "Slot is [OPEN]", "Slot is [OPEN]"]);
+  assert.deepEqual(states(), ["slot occupied", "slot playable", "slot playable"]);
   assert.deepEqual(actions(), ["Watch", "Play", "Play"]);
   assert.deepEqual(hrefs(), ["https://gateway/1/?q=1#shared", "https://gateway/2/?q=1#original", "https://gateway/3/?q=1#original"]);
   result = slots.map((slot, i) => ({...slot, in_use: i !== 0}));
   await callbacks.shift()();
-  assert.deepEqual(labels(), ["SLOT [OPEN]", "SLOT [IN USE]", "SLOT [IN USE]"]);
+  assert.deepEqual(labels(), ["Slot is [OPEN]", "Slot is [IN USE]", "Slot is [IN USE]"]);
+  assert.deepEqual(states(), ["slot playable", "slot occupied", "slot occupied"]);
   assert.deepEqual(hrefs(), ["https://gateway/1/?q=1#original", "https://gateway/2/?q=1#shared", "https://gateway/3/?q=1#shared"]);
   for (const bad of [[], {}, [{account: "player1", in_use: "false"}]]) {
     result = bad;
     await callbacks.shift()();
-    assert.ok(labels().every(label => label === "SLOT [UNKNOWN]"));
+    assert.ok(labels().every(label => label === "Slot is [UNKNOWN]"));
+    assert.ok(states().every(state => state === "slot unknown"));
     assert.deepEqual(hrefs(), slots.map(slot => `https://gateway${slot.url}`));
   }
   failed = true;
   await callbacks.shift()();
-  assert.ok(labels().every(label => label === "SLOT [UNKNOWN]"));
+  assert.ok(labels().every(label => label === "Slot is [UNKNOWN]"));
   failed = false;
   ok = false;
   await callbacks.shift()();
-  assert.ok(labels().every(label => label === "SLOT [UNKNOWN]"));
+  assert.ok(labels().every(label => label === "Slot is [UNKNOWN]"));
   ok = true;
   result = slots.map(slot => ({...slot, in_use: true}));
   await callbacks.shift()();
-  assert.ok(labels().every(label => label === "SLOT [IN USE]"));
+  assert.ok(labels().every(label => label === "Slot is [IN USE]"));
+  assert.ok(states().every(state => state === "slot occupied"));
   assert.deepEqual(hrefs(), slots.map(slot => `https://gateway${slot.url.replace("#original", "#shared")}`));
   assert.equal(list.children.length, 3);
 });
