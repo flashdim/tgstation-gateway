@@ -339,10 +339,18 @@ func TestGuestInitializationAndBearerOwnership(t *testing.T) {
 	if got := request(second, "GET", "/_gateway/ownership", "", "").StatusCode; got != 401 {
 		t.Fatalf("logged-out guest: %d", got)
 	}
-	for i := 0; i < 7; i++ {
-		request("", "POST", "/api/session/init", "https://gateway.test", "")
+	for i := 0; i < loginAttemptsPerMinute; i++ {
+		f.gateway.limiter.allow()
 	}
-	if got := request("", "POST", "/api/session/init", "https://gateway.test", "").StatusCode; got != 429 {
-		t.Fatalf("guest issuance not rate limited: %d", got)
+	if f.gateway.limiter.allow() {
+		t.Fatal("login limiter not exhausted")
+	}
+	initGuest()
+	for i := 0; i < guestInitsPerMinute; i++ {
+		f.gateway.guestLimiter.allow()
+	}
+	response := request("", "POST", "/api/session/init", "https://gateway.test", "")
+	if response.StatusCode != 429 || response.Header.Get("Retry-After") != "60" {
+		t.Fatalf("guest issuance not rate limited: %d", response.StatusCode)
 	}
 }

@@ -68,9 +68,11 @@ setup commands.
 The gateway is a single-host component, not a replacement for operator-managed
 TLS, network restrictions, or host security. **Guest tokens track ownership,
 not trusted users or admission:** anyone who can reach initialization can obtain
-one, and one person can create multiple guests. Initialization and legacy login
-share a gateway-wide limit of ten attempts per minute (429 with Retry-After);
-this is not abuse protection. Apply any admission limits externally. Never
+one, and one person can create multiple guests. Initialization has its own
+gateway-wide limit of 120 tokens per minute and legacy login a separate limit of
+ten attempts per minute (both 429 with Retry-After). The landing page shows the
+HTTP status of a failed initialization and waits for Retry-After (or 10 seconds)
+before its polling retries. These limits are not abuse protection. Apply any admission limits externally. Never
 log Authorization or WebSocket subprotocol headers, and protect this origin
 against untrusted scripts/XSS because session storage is readable by JavaScript.
 Keep the auth data volume and issued client keys private. Do not expose the

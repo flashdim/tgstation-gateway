@@ -6,18 +6,33 @@
   let invalid = !Array.isArray(slots) || slots.length === 0;
   const tokenKey = "gateway_session_token";
   let initializing;
+  let retryAt = 0;
   const getToken = async () => {
     const stored = sessionStorage.getItem(tokenKey);
     if (stored && /^[A-Za-z0-9_-]{43}$/.test(stored)) return stored;
+    const wait = Math.ceil((retryAt - Date.now()) / 1000);
+    if (wait > 0) {
+      throw new Error(`Guest session initialization failed. Please try again in ${wait} seconds.`);
+    }
     if (!initializing) {
       initializing = (async () => {
-        const response = await fetch("/api/session/init", {
-          method: "POST",
-          credentials: "same-origin",
-          cache: "no-store",
-          signal: AbortSignal.timeout(4000),
-        });
-        if (!response.ok) throw new Error("Guest session initialization failed. Please try again.");
+        let response;
+        try {
+          response = await fetch("/api/session/init", {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+            signal: AbortSignal.timeout(4000),
+          });
+        } catch {
+          retryAt = Date.now() + 10000;
+          throw new Error("Guest session initialization failed (network error). Please try again.");
+        }
+        if (!response.ok) {
+          const delay = Number.parseInt(response.headers.get("Retry-After"), 10);
+          retryAt = Date.now() + 1000 * (Number.isSafeInteger(delay) && delay > 0 ? Math.min(delay, 300) : 10);
+          throw new Error(`Guest session initialization failed (HTTP ${response.status}). Please try again.`);
+        }
         const result = await response.json();
         if (!result || typeof result.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(result.token)) {
           throw new Error("The gateway returned an invalid guest token.");

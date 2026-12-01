@@ -33,6 +33,11 @@ const (
 	pongTimeout       = 15 * time.Second
 	occupancyInterval = 5 * time.Second
 	occupancyMaxAge   = 30 * time.Second
+
+	// Guest initialization runs once per new tab, so it needs a larger budget
+	// than key login without sharing it.
+	loginAttemptsPerMinute = 10
+	guestInitsPerMinute    = 120
 )
 
 var slotNamePattern = regexp.MustCompile(`^LGplayer[0-9]{2}$`)
@@ -100,6 +105,7 @@ type gateway struct {
 	slots        map[string]*playerSlot
 	http         *http.Client
 	limiter      *loginLimiter
+	guestLimiter *loginLimiter
 	upgrader     websocket.Upgrader
 	claimMu      sync.Mutex
 	sweepReadMu  sync.Mutex
@@ -108,6 +114,7 @@ type gateway struct {
 
 type loginLimiter struct {
 	mu       sync.Mutex
+	limit    int
 	attempts []time.Time
 }
 
@@ -122,7 +129,7 @@ func (l *loginLimiter) allow() bool {
 		}
 	}
 	l.attempts = kept
-	if len(l.attempts) >= 10 {
+	if len(l.attempts) >= l.limit {
 		return false
 	}
 	l.attempts = append(l.attempts, now)
@@ -156,7 +163,8 @@ func newGateway(cfg config) (*gateway, error) {
 			TLSHandshakeTimeout:   3 * time.Second,
 			ResponseHeaderTimeout: 15 * time.Second,
 		}},
-		limiter: &loginLimiter{},
+		limiter:      &loginLimiter{limit: loginAttemptsPerMinute},
+		guestLimiter: &loginLimiter{limit: guestInitsPerMinute},
 		upgrader: websocket.Upgrader{
 			HandshakeTimeout: 5 * time.Second,
 			CheckOrigin: func(r *http.Request) bool {
@@ -293,7 +301,7 @@ func (g *gateway) initSession(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	if !g.limiter.allow() {
+	if !g.guestLimiter.allow() {
 		w.Header().Set("Retry-After", "60")
 		http.Error(w, "try again later", http.StatusTooManyRequests)
 		return

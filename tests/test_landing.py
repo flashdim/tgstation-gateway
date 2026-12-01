@@ -945,7 +945,9 @@ async function check(initial, failure) {
     fetch: async (url, options) => {
       calls.push([url, options]);
       if (url === "/api/session/init") {
-        return {ok: failure !== "http", json: async () => ({token: failure === "invalid" ? "bad" : token})};
+        return {ok: failure !== "http", status: failure === "http" ? 429 : 201,
+          headers: {get: name => name === "Retry-After" ? "60" : null},
+          json: async () => ({token: failure === "invalid" ? "bad" : token})};
       }
       return {ok: true, status: 200, json: async () => url === "/_gateway/ownership"
         ? {ownership: {}, idle_seconds: {}} : {}};
@@ -957,6 +959,12 @@ async function check(initial, failure) {
     assert.deepEqual(calls.map(call => call[0]), ["/api/session/init"]);
     assert.equal(stored, initial);
     assert.equal(error.hidden, false);
+    if (failure === "http") {
+      assert.match(error.textContent, /HTTP 429/);
+      await timers.shift()();
+      assert.equal(calls.length, 1, "polling retried initialization during Retry-After");
+      assert.match(error.textContent, /try again in (59|60) seconds/);
+    }
     return;
   }
   const expected = initial || token;
