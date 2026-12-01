@@ -104,7 +104,7 @@
         status.className = `slot-status ${value === "free" ? "open"
           : value === "occupied" ? "in-use" : value === "yours" ? "yours" : "unknown"}`;
         status.textContent = `Slot is [${known ? labels[value] : "UNKNOWN"}]`;
-        icon.textContent = value === "free" ? "🎮"
+        icon.textContent = value === "free" || value === "yours" && idleUntil === null ? "🎮"
           : value === "yours" ? "⏳"
             : value === "occupied" ? "🔎" : "❔";
         card.disabled = !known || connecting;

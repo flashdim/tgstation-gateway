@@ -909,7 +909,7 @@ setImmediate(() => process.stdout.write(JSON.stringify({list, error})));
         )
         self.assertEqual(
             [card["children"][1]["children"][0]["textContent"] for card in cards],
-            ["🎮", "⏳", "🔎", "⏳"],
+            ["🎮", "⏳", "🔎", "🎮"],
         )
         self.assertEqual(
             [card["children"][1]["children"][1]["textContent"] for card in cards],
