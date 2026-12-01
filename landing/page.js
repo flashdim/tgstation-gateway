@@ -98,6 +98,7 @@
         }
         const labels = {free: "OPEN", yours: "YOURS", occupied: "IN USE"};
         const known = Object.hasOwn(labels, value);
+        if (known) ownershipError.textContent = "";
         updateCardState(value === "free" ? "playable"
           : value === "occupied" || value === "yours" && idleUntil === null ? "occupied"
             : value === "yours" ? "expiring" : "unknown");

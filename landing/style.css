@@ -124,7 +124,7 @@ header > p:last-child { color: #b6c1d5; margin: 0; }
   box-shadow: 0 12px 30px #0006;
 }
 .slot.playable { background: #19452d; }
-.slot.occupied { background: #554715; }
+.slot.occupied { background: #302808; }
 .slot.expiring { animation: slot-expiring 1.2s ease-in-out infinite alternate; }
 .slot:hover, .slot:focus-visible { filter: brightness(1.12); border-color: #b6dbea; outline: 2px solid #b6dbea; outline-offset: 3px; }
 @keyframes slot-expiring {
