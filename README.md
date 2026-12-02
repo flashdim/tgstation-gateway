@@ -98,6 +98,7 @@ Required values are marked **required**. These defaults describe the root
 | `GATEWAY_SLOT_STATUS_ORIGIN`                    | `http://{deployment}-player{number}:8080`           | Private origin used by landing occupancy polling.                                             |
 | `GATEWAY_QUERY_HOST`                            | empty                                               | Optional host for the landing page's game-server status panel.                                |
 | `GATEWAY_QUERY_PORT`                            | empty                                               | Optional BYOND status-query port; set with `GATEWAY_QUERY_HOST`.                              |
+| `GATEWAY_PUBLIC_URL`                            | empty                                               | Public base URL for link-preview meta tags (see landing README).                              |
 | `GATEWAY_PLAYER_IMAGE`                          | `ghcr.io/flashdim/tgstation-gateway-player:latest`  | Player image used by the manager.                                                             |
 | `GATEWAY_LANDING_IMAGE`                         | `ghcr.io/flashdim/tgstation-gateway-landing:latest` | Landing-page image.                                                                           |
 | `GATEWAY_MANAGER_IMAGE`                         | `ghcr.io/flashdim/tgstation-gateway-manager:latest` | Manager image.                                                                                |

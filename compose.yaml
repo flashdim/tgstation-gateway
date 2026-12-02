@@ -18,6 +18,7 @@ services:
       GATEWAY_SLOT_STATUS_ORIGIN: http://{deployment}-player{number}:8080
       GATEWAY_QUERY_HOST: ${GATEWAY_QUERY_HOST:-}
       GATEWAY_QUERY_PORT: ${GATEWAY_QUERY_PORT:-}
+      GATEWAY_PUBLIC_URL: ${GATEWAY_PUBLIC_URL:-}
     networks: [edge]
     labels:
       - traefik.enable=true

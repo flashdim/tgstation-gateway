@@ -6,6 +6,7 @@ workdir="./.smoke-landing-$$"
 mkdir -m 700 "$workdir"
 container=""
 configured_container=""
+preview_container=""
 fake=""
 network=""
 cleanup() {
@@ -14,6 +15,9 @@ cleanup() {
     fi
     if [ -n "$configured_container" ]; then
         docker rm -f "$configured_container" >/dev/null
+    fi
+    if [ -n "$preview_container" ]; then
+        docker rm -f "$preview_container" >/dev/null 2>&1 || true
     fi
     if [ -n "$fake" ]; then
         docker rm -f "$fake" >/dev/null
@@ -142,6 +146,32 @@ file "$workdir/narsie.gif" | grep -q 'GIF image data'
 file "$workdir/singularity.gif" | grep -q 'GIF image data'
 curl -fsS "$base/assets/layer1.webp" -o "$workdir/layer1.webp"
 file "$workdir/layer1.webp" | grep -q 'Web/P image'
+curl -fsS "$base/assets/preview.png" -o "$workdir/preview.png"
+file "$workdir/preview.png" | grep -q 'PNG image data, 1200 x 630'
+if grep -q 'og:image"' "$workdir/index.html"; then
+    echo "Landing page emitted a preview image URL without GATEWAY_PUBLIC_URL" >&2
+    exit 1
+fi
+grep -q 'property="og:title"' "$workdir/index.html"
+preview_container="$(docker run -d --read-only --cap-drop ALL \
+    --security-opt no-new-privileges \
+    -p 127.0.0.1::8000 \
+    -e GATEWAY_PUBLIC_URL=https://play.example.test "$image")"
+preview_port="$(docker port "$preview_container" 8000/tcp | head -n 1 | sed 's/.*://')"
+for _ in $(seq 1 30); do
+    if curl -fsS "http://127.0.0.1:$preview_port/" -o "$workdir/preview.html" 2>/dev/null; then
+        break
+    fi
+    sleep 1
+done
+grep -q '<meta property="og:image" content="https://play.example.test/assets/preview.png">' "$workdir/preview.html"
+grep -q '<meta property="og:url" content="https://play.example.test/">' "$workdir/preview.html"
+docker rm -f "$preview_container" >/dev/null
+preview_container=""
+if docker run --rm -e GATEWAY_PUBLIC_URL='https://play.example.test/path' "$image" >/dev/null 2>&1; then
+    echo "Landing image accepted an invalid public URL" >&2
+    exit 1
+fi
 curl -fsS "$base/assets/ATTRIBUTION.md" | grep -q "CC BY-SA 3.0"
 if curl -fsS "$base/Dockerfile" -o /dev/null 2>/dev/null ||
     curl -fsS "$base/server.py" -o /dev/null 2>/dev/null ||

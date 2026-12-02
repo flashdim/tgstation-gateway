@@ -15,6 +15,17 @@ The page's star field and placeholder logo are CSS/text, not reference-site
 assets. The clown sprite license does not apply to the wiki sprites below or
 the wallpapers, which have their own distinct licenses.
 
+## Link-preview image
+
+- Artwork: `preview.png` (1200×630), a composite generated from assets in this
+  directory: the `layer1.webp` background (scriptis, GNU AGPL v3.0), the
+  `banners/alert.svg` banner, and the clown, alien, operative and wizard sprites
+  (see the sections below for their artists and licenses).
+- Modifications: the background is tiled and darkened; sprites are enlarged 6×
+  with nearest-neighbor scaling; the banner is rasterized. Because it includes
+  CC BY-NC-SA 4.0 and CC BY-SA 3.0 sprites, redistribute the composite under
+  those terms (non-commercial, share-alike) with the attributions listed here.
+
 ## Landing page character sprites
 
 - **Narsie** — artwork by **PotatoMasher**; [wiki source](https://wiki.tgstation13.org/File:Narsie.gif); [provided image](https://github.com/user-attachments/assets/c84eccc9-775b-4f0a-996d-f62a18193f43)

@@ -52,6 +52,25 @@ The managed Compose deployment supplies `GATEWAY_PLAY_HOST`,
 listed in the [root README](../README.md); configuration and routes are
 assembled by the [root Compose file](../compose.yaml).
 
+### Link previews
+
+`index.html` carries Open Graph and Twitter card tags so pasting the site URL
+into Discord and similar services shows a title, description and
+`assets/preview.png` (1200×630; see `assets/ATTRIBUTION.md`). Crawlers need
+absolute URLs, so set `GATEWAY_PUBLIC_URL` to the site's public origin, for
+example `https://play.example.test`. It must be an `http(s)` origin without
+path, query or credentials; invalid values stop startup. The server substitutes
+it into `{{PUBLIC_URL}}` placeholders in `/` and `/index.html`. When unset, the
+tags that need absolute URLs (`og:url`, `og:image`, `twitter:image`, canonical
+link) are omitted; the base URL is never derived from request headers.
+
+Crawlers fetch the page and image without cookies or credentials. Access control
+is external: if the operator's proxy requires authentication for `/`, previews
+will not render. Exempt `/` and `/assets/preview.png` (at least) from
+authentication; they expose only static page content, and slot routes stay
+protected. Platforms cache previews, so changes can take time to appear; use the
+Discord or Open Graph debuggers to refresh and verify.
+
 Status origins are operator-configured private player backends. They must be
 reachable from the landing container and must not be derived from browser
 input. The landing page is not an authorization boundary: protect it and all
