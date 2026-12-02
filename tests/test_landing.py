@@ -18,11 +18,9 @@ import server  # noqa: E402
 
 
 class LandingPageTest(unittest.TestCase):
-    def test_access_disclaimer_distinguishes_authenticated_and_local_deployments(
-        self,
-    ):
+    def test_access_disclaimer_is_not_displayed(self):
         html = (LANDING / "index.html").read_text()
-        self.assertIn(
+        self.assertNotIn(
             "Viewer counts do not indicate slot ownership. The authenticated "
             "gateway enforces access when enabled; otherwise, protect player "
             "routes with your own access controls.",
