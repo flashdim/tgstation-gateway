@@ -61,14 +61,22 @@ class LandingPageTest(unittest.TestCase):
                 with urlopen(f"{base}/slots.js", timeout=5) as response:
                     self.assertEqual(response.read(), slots)
                     self.assertEqual(response.headers["Cache-Control"], "no-store")
+                with urlopen(f"{base}/", timeout=5) as response:
+                    page = response.read().decode()
+                    self.assertEqual(
+                        response.headers["Content-Type"].split(";")[0], "text/html"
+                    )
+                self.assertNotIn("{{PUBLIC_URL}}", page)
+                self.assertNotIn('property="og:image"', page)
+                self.assertIn("og:title", page)
                 for path in (
-                    "index.html",
                     "page.js",
                     "status.js",
                     "wizard.js",
                     "narsie.js",
                     "style.css",
                     "assets/layer1.webp",
+                    "assets/preview.png",
                     "assets/banners/alert.svg",
                     "assets/favicon.svg",
                     "assets/favicon.ico",
@@ -274,6 +282,63 @@ class LandingPageTest(unittest.TestCase):
                     1 + (b1 >> 6) + (b2 << 2) + ((b3 & 0x0F) << 10),
                 )
         self.assertEqual(set(dimensions.values()), {(32, 32)})
+
+    def test_public_url_must_be_an_http_origin(self):
+        self.assertEqual(server.public_url({}), "")
+        self.assertEqual(
+            server.public_url({"GATEWAY_PUBLIC_URL": " https://play.example.test/ "}),
+            "https://play.example.test",
+        )
+        self.assertEqual(
+            server.public_url({"GATEWAY_PUBLIC_URL": "http://localhost:8080"}),
+            "http://localhost:8080",
+        )
+        for value in (
+            "play.example.test",
+            "ftp://play.example.test",
+            "https://play.example.test/path",
+            "https://play.example.test?x=1",
+            "https://user@play.example.test",
+            "https://play.example.test:99999",
+            'https://a"><script>',
+        ):
+            with self.subTest(value=value), self.assertRaises(server.ConfigError):
+                server.public_url({"GATEWAY_PUBLIC_URL": value})
+
+    def test_index_renders_absolute_preview_urls_only_with_a_base_url(self):
+        html = (LANDING / "index.html").read_text()
+        rendered = server.render_index(html, "https://play.example.test")
+        self.assertNotIn("{{PUBLIC_URL}}", rendered)
+        for tag in (
+            '<meta property="og:url" content="https://play.example.test/">',
+            '<meta property="og:image" content="https://play.example.test/assets/preview.png">',
+            '<meta name="twitter:image" content="https://play.example.test/assets/preview.png">',
+            '<link rel="canonical" href="https://play.example.test/">',
+            '<meta name="twitter:card" content="summary_large_image">',
+            '<meta property="og:image:width" content="1200">',
+            '<meta property="og:image:height" content="630">',
+        ):
+            self.assertIn(tag, rendered)
+        for prefix in ("og:title", "og:description", "og:type", "og:image:alt"):
+            self.assertIn(f'property="{prefix}"', rendered)
+        self.assertIn('name="twitter:image:alt"', rendered)
+        bare = server.render_index(html, "")
+        self.assertNotIn("{{PUBLIC_URL}}", bare)
+        self.assertNotIn('property="og:image"', bare)
+        self.assertNotIn("canonical", bare)
+        self.assertIn('property="og:title"', bare)
+        self.assertIn("<title>LazorGator Party</title>", bare)
+
+    def test_preview_image_is_a_1200x630_png_and_attributed(self):
+        data = (LANDING / "assets/preview.png").read_bytes()
+        self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(
+            (int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")),
+            (1200, 630),
+        )
+        self.assertLess(len(data), 5 * 1024 * 1024)
+        attribution = (LANDING / "assets/ATTRIBUTION.md").read_text()
+        self.assertIn("preview.png", attribution)
 
     def test_smoke_test_fetches_the_tiled_background_asset(self):
         smoke = (ROOT / "tests/smoke-landing.sh").read_text()
@@ -504,6 +569,7 @@ setImmediate(async () => {
                     "landing/assets/banners/alert.svg",
                     "/srv/landing/assets/banners/alert.svg",
                 ],
+                ["landing/assets/preview.png", "/srv/landing/assets/preview.png"],
                 ["landing/server.py", "landing/sessions.py", "/opt/landing/"],
             ],
         )
@@ -555,6 +621,9 @@ setImmediate(async () => {
             "singularity.gif",
             "$base/assets/sprites/$asset",
             "assets/layer1.webp",
+            "assets/preview.png",
+            "GATEWAY_PUBLIC_URL=https://play.example.test",
+            "og:image",
             "assets/ATTRIBUTION.md",
             "assets/favicon.svg",
             "assets/favicon.ico",

@@ -7,6 +7,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -23,6 +24,7 @@ from sessions import (
 )
 
 PAGE_ROOT = "/srv/landing"
+PUBLIC_URL_PLACEHOLDER = "{{PUBLIC_URL}}"
 STATUS_INTERVAL = 5
 STATUS_MAX_AGE = 20
 MAX_SESSION_BYTES = 1024 * 1024
@@ -80,6 +82,39 @@ def occupancy_config(env, config):
             origin.rstrip("/") + path.rstrip("/") + "/api/sessions"
         )
     return endpoints
+
+
+def public_url(env):
+    value = env.get("GATEWAY_PUBLIC_URL", "").strip()
+    if not value:
+        return ""
+    try:
+        parsed = urlsplit(value)
+        valid = (
+            parsed.scheme in {"http", "https"}
+            and re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9_.-]{0,252}(?::[0-9]{1,5})?",
+                parsed.netloc,
+            )
+            and parsed.path in {"", "/"}
+            and not parsed.query
+            and not parsed.fragment
+            and (parsed.port is None or 1 <= parsed.port <= 65535)
+        )
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ConfigError("GATEWAY_PUBLIC_URL must be an HTTP(S) origin")
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def render_index(html, base_url):
+    # Absolute URLs are required by crawlers; without a configured base the
+    # tags that need them are omitted rather than guessed from request headers.
+    lines = html.splitlines(keepends=True)
+    if base_url:
+        return "".join(line.replace(PUBLIC_URL_PLACEHOLDER, base_url) for line in lines)
+    return "".join(line for line in lines if PUBLIC_URL_PLACEHOLDER not in line)
 
 
 def fetch_occupancy(endpoint):
@@ -236,10 +271,17 @@ class LandingHandler(SimpleHTTPRequestHandler):
     status_monitor = None
     occupancy_monitor = None
     auth_enabled = False
+    public_base_url = ""
 
     def send_head(self):
         path = self.path.split("?", 1)[0]
-        if path == "/status.json":
+        if path in {"/", "/index.html"}:
+            data = render_index(
+                (Path(self.directory) / "index.html").read_text(encoding="utf-8"),
+                self.public_base_url,
+            ).encode()
+            content_type = "text/html; charset=utf-8"
+        elif path == "/status.json":
             data = json.dumps(
                 self.status_monitor.snapshot()
                 if self.status_monitor
@@ -279,10 +321,12 @@ def main():
         registry = SlotRegistry(SessionConfig.from_env(os.environ))
         config = query_config(os.environ)
         endpoints = occupancy_config(os.environ, registry.config)
+        base_url = public_url(os.environ)
     except ConfigError as error:
         print(f"Invalid landing configuration: {error}", file=sys.stderr)
         return 2
     LandingHandler.slot_registry = registry
+    LandingHandler.public_base_url = base_url
     LandingHandler.auth_enabled = (
         os.environ.get("GATEWAY_CLIENT_AUTH", "false") == "true"
     )
