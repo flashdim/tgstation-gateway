@@ -16,6 +16,8 @@ services:
       GATEWAY_CLIENT_AUTH: "true"
       GATEWAY_PLAYER_NETWORK: ${GATEWAY_DEPLOYMENT_ID:-tgportals}-backend
       GATEWAY_SELKIES_MASTER_SECRET: ${GATEWAY_SELKIES_MASTER_SECRET:?Set GATEWAY_SELKIES_MASTER_SECRET to a private random value}
+    volumes:
+      - slot_control:/run/gateway-control
 
   auth:
     build:
@@ -34,8 +36,11 @@ services:
       GATEWAY_SLOT_COUNT: ${GATEWAY_SLOT_COUNT:-4}
       GATEWAY_AUTH_PROXY_IP: ${GATEWAY_AUTH_PROXY_IP:?Set GATEWAY_AUTH_PROXY_IP to Traefik's address on the private network}
       GATEWAY_SELKIES_MASTER_SECRET: ${GATEWAY_SELKIES_MASTER_SECRET:?Set GATEWAY_SELKIES_MASTER_SECRET to a private random value}
+      GATEWAY_PAUSE_IDLE_SECONDS: ${GATEWAY_PAUSE_IDLE_SECONDS:-0}
+      GATEWAY_WAKE_TIMEOUT_SECONDS: ${GATEWAY_WAKE_TIMEOUT_SECONDS:-120}
     volumes:
       - auth_data:/data
+      - slot_control:/run/gateway-control
     networks:
       edge:
         aliases:
@@ -81,3 +86,4 @@ services:
 
 volumes:
   auth_data:
+  slot_control:

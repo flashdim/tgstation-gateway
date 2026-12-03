@@ -118,6 +118,7 @@
       let currentOccupancy = null;
       let idleUntil = null;
       let connecting = false;
+      let starting = false;
       const formatIdle = () => {
         const remaining = Math.max(0, Math.ceil((idleUntil - Date.now()) / 1000));
         const minutes = String(Math.floor(remaining / 60)).padStart(2, "0");
@@ -126,8 +127,9 @@
       };
       const updateAction = () => {
         if (window.GATEWAY_AUTH_ENABLED) {
-          action.textContent = connecting ? "Connecting…"
+          action.textContent = starting ? "Starting…" : connecting ? "Connecting…"
             : currentOwnership === "free" ? "Play"
+              : currentOwnership === "parked" ? "Resume"
               : currentOwnership === "yours"
                 ? idleUntil === null ? "Reconnect" : formatIdle()
                 : currentOwnership === "occupied" ? "Watch" : "Unavailable";
@@ -158,16 +160,16 @@
           idleUntil = Number.isSafeInteger(seconds) && seconds >= 0
             ? Date.now() + seconds * 1000 : null;
         }
-        const labels = {free: "OPEN", yours: "YOURS", occupied: "IN USE"};
+        const labels = {free: "OPEN", yours: "YOURS", occupied: "IN USE", parked: "PARKED"};
         const known = Object.hasOwn(labels, value);
         if (known) ownershipError.textContent = "";
-        updateCardState(value === "free" ? "playable"
+        updateCardState(value === "free" || value === "parked" ? "playable"
           : value === "occupied" || value === "yours" && idleUntil === null ? "occupied"
             : value === "yours" ? "expiring" : "unknown");
-        status.className = `slot-status ${value === "free" ? "open"
+        status.className = `slot-status ${value === "free" || value === "parked" ? "open"
           : value === "occupied" ? "in-use" : value === "yours" ? "yours" : "unknown"}`;
         status.textContent = `Slot is [${known ? labels[value] : "UNKNOWN"}]`;
-        icon.textContent = value === "free" || value === "yours" && idleUntil === null ? "🎮"
+        icon.textContent = value === "free" || value === "parked" || value === "yours" && idleUntil === null ? "🎮"
           : value === "yours" ? "⏳"
             : value === "occupied" ? "🔎" : "❔";
         card.disabled = !known || connecting;
@@ -186,19 +188,37 @@
       if (window.GATEWAY_AUTH_ENABLED) {
         updateOwnership("unknown");
         card.addEventListener("click", async () => {
-          if (connecting || !["free", "yours", "occupied"].includes(currentOwnership)) return;
+          if (connecting || !["free", "yours", "occupied", "parked"].includes(currentOwnership)) return;
           connecting = true;
           updateOwnership(currentOwnership);
           card.setAttribute("aria-busy", "true");
           try {
-            const response = await window.gatewayFetch(`/_gateway/slots/${encodeURIComponent(slot.account)}/join`, {
+            const join = () => window.gatewayFetch(`/_gateway/slots/${encodeURIComponent(slot.account)}/join`, {
               method: "POST",
               credentials: "same-origin",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ intent: currentOwnership === "occupied" ? "watch" : "play" }),
               signal: AbortSignal.timeout(5000),
             });
-            if (!response.ok) throw new Error("This slot is not available. Refresh and try again.");
+            let response = await join();
+            // 202: the manager is resuming the parked container; keep asking.
+            const giveUp = Date.now() + 10 * 60 * 1000;
+            while (response.status === 202 && Date.now() < giveUp) {
+              starting = true;
+              updateAction();
+              await new Promise(resolve => setTimeout(resolve, 2000));
+              response = await join();
+            }
+            starting = false;
+            if (response.status === 202) throw new Error("The slot is taking too long to start. Try again later.");
+            if (!response.ok) {
+              const failure = await response.json().catch(() => ({}));
+              throw new Error(failure.state === "limit"
+                ? "Too many slots are running right now. Try again later."
+                : failure.state === "failed" || failure.state === "timeout"
+                  ? "The slot could not be started. Try again."
+                  : "This slot is not available. Refresh and try again.");
+            }
             const result = await response.json();
             const destination = new URL(result.stream_path, window.location.origin);
             if (!["controller", "viewer"].includes(result.role) ||
@@ -213,6 +233,7 @@
             details.append(ownershipError);
           } finally {
             connecting = false;
+            starting = false;
             card.removeAttribute("aria-busy");
             if (currentOwnership === "unknown") {
               card.disabled = true;
@@ -257,7 +278,7 @@
             Array.isArray(snapshot.ownership) ||
             !snapshot.idle_seconds || typeof snapshot.idle_seconds !== "object" ||
             Array.isArray(snapshot.idle_seconds) ||
-            Object.values(snapshot.ownership).some(value => !["free", "yours", "occupied", "unknown"].includes(value)) ||
+            Object.values(snapshot.ownership).some(value => !["free", "yours", "occupied", "parked", "unknown"].includes(value)) ||
             Object.values(snapshot.idle_seconds).some(value => value !== null &&
               (!Number.isSafeInteger(value) || value < 0))) {
           throw new Error("Invalid ownership status");

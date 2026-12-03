@@ -1156,6 +1156,66 @@ setImmediate(() => (async () => {
             timeout=30,
         )
 
+    def test_parked_slot_shows_starting_until_join_succeeds_or_fails(self):
+        script = """
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+class Element {
+  constructor(tag) { this.tag = tag; this.children = []; this.style = {setProperty() {}}; }
+  append(...items) { this.children.push(...items); }
+  setAttribute(name, value) { this[name] = value; }
+  removeAttribute(name) { delete this[name]; }
+  addEventListener(name, callback) { this[name] = callback; }
+}
+const list = new Element("div"), error = new Element("p"), navigations = [];
+let joins = [];
+let replies = [];
+const context = {
+  URL, AbortSignal: {timeout: () => ({})},
+  sessionStorage: {getItem: () => "t".repeat(43), removeItem() {}},
+  window: {GATEWAY_AUTH_ENABLED: true, GATEWAY_SLOTS: [{account: "player1", url: "/player1/"}],
+    location: {origin: "https://gateway", assign: value => navigations.push(value)}},
+  document: {baseURI: "https://gateway/", getElementById: id => id === "slots" ? list : error,
+    createElement: tag => new Element(tag)},
+  setTimeout: (callback, delay) => { if (delay === 2000) callback(); },
+  setInterval() {},
+  fetch: async url => {
+    if (url === "/_gateway/ownership") {
+      return {ok: true, status: 200, json: async () => ({ownership: {player1: "parked"}, idle_seconds: {}})};
+    }
+    if (url === "/_gateway/occupancy") return {ok: true, status: 200, json: async () => ({})};
+    joins.push(url);
+    const [status, body] = replies.shift();
+    return {ok: status === 200, status, json: async () => body};
+  },
+};
+vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), context);
+const card = list.children[0];
+const text = index => card.children[index].children[1].textContent;
+setImmediate(() => (async () => {
+  assert.equal(text(0), "Slot is [PARKED]");
+  assert.equal(text(1), "Resume");
+  assert.equal(card.disabled, false);
+  replies = [[202, {state: "starting"}], [202, {state: "starting"}],
+    [200, {role: "controller", stream_path: "/player1/"}]];
+  await card.click();
+  assert.equal(joins.length, 3);
+  assert.equal(navigations.pop(), "https://gateway/player1/");
+  replies = [[202, {state: "starting"}], [503, {state: "limit"}]];
+  await card.click();
+  assert.equal(navigations.length, 0);
+  assert.match(card.children[0].children[2].textContent, /Too many slots/);
+})().catch(error => { console.error(error); process.exitCode = 1; }));
+"""
+        subprocess.run(
+            ["node", "-e", script, str(LANDING / "page.js")],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
     def test_lifecycle_alone_does_not_claim_viewer_occupancy(self):
         for state in (
             None,

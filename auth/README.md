@@ -59,6 +59,19 @@ requires a valid session and returns only a mapping of slot names to `true`,
 `false`, or `null` (unknown); it does not expose credentials or session data.
 Polling failures and stale results remain unknown and do not change ownership.
 
+## On-demand resume
+
+With `GATEWAY_PAUSE_IDLE_SECONDS` greater than zero the gateway cooperates with
+the manager's pausing (see [`../manager/README.md`](../manager/README.md#pausing-and-on-demand-resume)).
+A `play` join for an unowned slot, from a live session that holds no other
+slot, writes a resume request to the `slot_control` volume and returns `202`
+`{"state":"starting"}` until the manager reports the slot running; failures
+return `503` with state `failed`, `limit` or `timeout`. `watch` joins and
+requests for owned slots never resume a container. `GET /_gateway/ownership`
+reports `parked` for unowned slots the manager has paused or stopped. The
+gateway keeps a lease file fresh for slots that have an owner so the manager
+never pauses them. It has no Docker access.
+
 ## Deployment boundary
 
 Use the auth overlay only with the manager configured for the same deployment.

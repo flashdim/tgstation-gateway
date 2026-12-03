@@ -172,6 +172,12 @@ independently usable.
 routing and ownership enforcement, failure recovery and safe data handling.
 External access controls remain required.
 
+**Optional pausing (#133):** with the auth overlay the manager can pause idle
+players and resume them on an authenticated join, optionally stopping long-paused
+ones. Tests use a fake Docker CLI and a gateway fixture; recovery of a paused
+Wine/BYOND/Selkies session in real gameplay is unverified and must be recorded
+separately. See [`manager/README.md`](manager/README.md#pausing-and-on-demand-resume).
+
 ### Optional authenticated slot ownership contract
 
 This is the selected contract for [#48](https://github.com/flashdim/tgstation-gateway/issues/48)
