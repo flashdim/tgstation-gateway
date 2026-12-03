@@ -8,6 +8,7 @@ import threading
 import unittest
 from unittest import mock
 from urllib.request import urlopen
+import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -164,6 +165,21 @@ class LandingPageTest(unittest.TestCase):
         self.assertIn('filter id="laser-glow"', banner)
         self.assertIn('stroke="#f8f2d5"', banner)
         self.assertIn('fill="#ff263e"', banner)
+
+    def test_favicon_has_banner_teeth_and_foreground_lasers(self):
+        banner = ET.parse(LANDING / "assets/banners/alert.svg").getroot()
+        favicon = ET.parse(LANDING / "assets/favicon.svg").getroot()
+        banner_teeth = [
+            element.attrib for element in banner if element.get("stroke") == "#f8f2d5"
+        ]
+        favicon_teeth = [
+            element.attrib for element in favicon if element.get("stroke") == "#f8f2d5"
+        ]
+        self.assertEqual(len(banner_teeth), 2)
+        self.assertEqual(favicon_teeth, banner_teeth)
+        self.assertEqual(favicon[-1].tag, "{http://www.w3.org/2000/svg}path")
+        self.assertEqual(favicon[-1].get("stroke"), "#ff3445")
+        self.assertEqual(favicon[-1].get("d"), "M163 130 237 118M180 130 237 142")
 
     def test_banner_starts_one_tenth_of_the_viewport_below_the_top(self):
         css = (LANDING / "style.css").read_text()
