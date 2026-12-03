@@ -140,6 +140,20 @@ streaming viewers, not authenticated ownership or in-game activity.
 | `GATEWAY_CLIENT_AUTH`           | `true`                                           | Enables auth-aware landing and manager behavior in the overlay.                      |
 | `GATEWAY_PLAYER_NETWORK`        | `<deployment-id>-backend`                        | Private player network created by the auth overlay.                                  |
 
+### On-demand pausing (optional, requires the auth overlay)
+
+Disabled by default. When enabled, the manager pauses unused player containers
+and resumes them when an authenticated player joins. Paused containers keep
+their memory; see [`manager/README.md`](manager/README.md#pausing-and-on-demand-resume)
+for behavior, limits and unverified compatibility.
+
+| Variable                       | Default              | Purpose                                                                                                      |
+| ------------------------------ | -------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `GATEWAY_PAUSE_IDLE_SECONDS`   | `0` (disabled)       | Pause a slot after this many seconds without viewers; at least `60`. Requires `GATEWAY_CLIENT_AUTH=true`.    |
+| `GATEWAY_STOP_PAUSED_SECONDS`  | `0` (never stop)     | Stop a container that has been paused this long, releasing its memory; `0` or at least `60`.                 |
+| `GATEWAY_MAX_ACTIVE_SLOTS`     | `GATEWAY_SLOT_COUNT` | Maximum unpaused, running slots; a resume beyond it is refused.                                              |
+| `GATEWAY_WAKE_TIMEOUT_SECONDS` | `120`                | Time allowed for a resumed container to become healthy before the resume fails and the container is stopped. |
+
 The auth Compose file also enables `GATEWAY_CLIENT_AUTH` and builds the manager
 image locally. Do not reuse `GATEWAY_DEPLOYMENT_ID` for separate deployments.
 The manager recreates its owned player containers when its settings change;

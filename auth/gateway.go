@@ -59,6 +59,11 @@ type config struct {
 	proxyIP    net.IP
 	masterKey  []byte
 	slotCount  int
+
+	// On-demand mode: the manager parks idle slots and resumes them on request.
+	onDemand    bool
+	controlDir  string
+	wakeTimeout time.Duration
 }
 
 type streamGrant struct {
@@ -97,6 +102,8 @@ type playerSlot struct {
 	occupancyMu      sync.Mutex
 	occupancy        *bool
 	occupancyUpdated time.Time
+	wakeNonce        string
+	wakeStarted      time.Time
 }
 
 type gateway struct {
@@ -435,6 +442,8 @@ func (g *gateway) ownership(w http.ResponseWriter, r *http.Request) {
 	for name, slot := range g.slots {
 		slot.mu.Lock()
 		switch {
+		case g.config.onDemand && slot.owner == "" && g.slotParked(slot):
+			ownership[name] = "parked"
 		case slot.quarantined:
 			ownership[name] = "unknown"
 		case slot.owner == "":
@@ -545,7 +554,7 @@ func (g *gateway) join(slot *playerSlot, session sessionRecord, intent string) (
 	status := http.StatusServiceUnavailable
 	result := map[string]string(nil)
 	alreadyOwned := false
-	if !slot.quarantined && slot.owner == "" && intent != "watch" {
+	if slot.owner == "" && intent != "watch" {
 		for _, other := range g.slots {
 			if other == slot {
 				continue
@@ -556,6 +565,23 @@ func (g *gateway) join(slot *playerSlot, session sessionRecord, intent string) (
 			if alreadyOwned {
 				break
 			}
+		}
+	}
+	if g.config.onDemand && slot.owner == "" && intent == "play" && !alreadyOwned {
+		var wakeResult map[string]string
+		wakeStatus := 0
+		live, err := g.store.withLiveSession(session.ID, session.ClientID, func() error {
+			wakeResult, wakeStatus = g.wakeLocked(slot)
+			return nil
+		})
+		if err != nil {
+			return nil, http.StatusServiceUnavailable
+		}
+		if !live {
+			return nil, http.StatusUnauthorized
+		}
+		if wakeStatus != 0 {
+			return wakeResult, wakeStatus
 		}
 	}
 	live, err := g.store.withLiveSession(session.ID, session.ClientID, func() error {
@@ -1389,6 +1415,9 @@ func (g *gateway) sweepOnce() {
 				return
 			}
 			slot.sweepVersion = version
+			if g.config.onDemand && slot.owner != "" {
+				g.touchLease(slot)
+			}
 			slot.authUnavailable = err != nil
 			if err != nil {
 				g.prepareFenceLocked(slot)
@@ -1565,9 +1594,20 @@ func loadConfig() (config, error) {
 	if err != nil {
 		return config{}, err
 	}
+	pause, err := strconv.Atoi(env("GATEWAY_PAUSE_IDLE_SECONDS", "0"))
+	if err != nil || pause < 0 || (pause != 0 && pause < 60) {
+		return config{}, errors.New("GATEWAY_PAUSE_IDLE_SECONDS must be 0 or at least 60")
+	}
+	wake, err := strconv.Atoi(env("GATEWAY_WAKE_TIMEOUT_SECONDS", "120"))
+	if err != nil || wake < 10 || wake > 3600 {
+		return config{}, errors.New("GATEWAY_WAKE_TIMEOUT_SECONDS must be between 10 and 3600")
+	}
 	return config{
 		deployment: deployment, host: host, origin: origin, listen: env("GATEWAY_AUTH_LISTEN", "0.0.0.0"),
 		port: port, statePath: env("GATEWAY_AUTH_DB", "/data/gateway.json"),
 		proxyIP: proxyIP, masterKey: secret, slotCount: count,
+		onDemand: pause > 0, controlDir: env("GATEWAY_CONTROL_DIR", "/run/gateway-control"),
+		// Allow the manager's own timeout to report a failure first.
+		wakeTimeout: time.Duration(wake+30) * time.Second,
 	}, nil
 }

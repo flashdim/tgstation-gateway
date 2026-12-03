@@ -22,7 +22,8 @@ jobs:
       - name: Run unit tests
         run: |
           go test ./...
-          python3 -m unittest discover -s tests -v
+          docker build -f manager/Dockerfile -t tgstation-gateway-manager:handoff .
+          GATEWAY_TEST_MANAGER_IMAGE=tgstation-gateway-manager:handoff python3 -m unittest discover -s tests -v
 
   auth-image:
     needs: unit-tests

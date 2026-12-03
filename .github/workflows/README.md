@@ -18,6 +18,11 @@ tests for both display modes, and Wine runtime checks. The X11 player smoke test
 also queries Wine's BYOND `userpath` registry value. After formatting passes,
 unit tests run in a separate job in parallel with the image build and development
 image push. Unit-test failures fail the workflow but do not block that push.
+Both workflows build the manager image for the shared-volume handoff test,
+which runs the gateway fixture as UID 65534 and the manager as root with all
+capabilities dropped. To run it locally, build `manager/Dockerfile`, set
+`GATEWAY_TEST_MANAGER_IMAGE` to that image, and run
+`python3 -m unittest discover -s tests -p test_manager_lifecycle.py -k shared_volume`.
 CI publishes `dev` for main and `dev-pr<number>` for pull requests from this
 repository immediately after the build, before Compose validation, smoke tests,
 and runtime checks. These tags may therefore point to images that fail
