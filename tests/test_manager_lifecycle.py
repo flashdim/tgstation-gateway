@@ -157,7 +157,7 @@ for name, labels in step.get("relabel", {}).items():
     json.dump(docker, open(docker_path, "w"))
 """
 
-FAKE_DATE = "#!/bin/sh\ncat \"$STATE/now\"\n"
+FAKE_DATE = '#!/bin/sh\ncat "$STATE/now"\n'
 FAKE_STAT = r"""#!__PYTHON__
 import os, sys
 print(int(os.stat(sys.argv[-1]).st_mtime))
@@ -335,9 +335,13 @@ class ManagerLifecycleTest(unittest.TestCase):
         self.assertEqual(self.state(snapshots[-1], "01"), ["running"])
 
     def test_unpause_that_needs_a_restart_recovers_through_fallback(self):
-        steps = self.idle_then_pause() + [
-            {"wake": {"LGplayer01": NONCE}, "health": {"01": "after-restart"}},
-        ] + [{"advance": 6}] * 8
+        steps = (
+            self.idle_then_pause()
+            + [
+                {"wake": {"LGplayer01": NONCE}, "health": {"01": "after-restart"}},
+            ]
+            + [{"advance": 6}] * 8
+        )
         _, snapshots, events = self.run_manager(
             steps, GATEWAY_WAKE_TIMEOUT_SECONDS="30"
         )
@@ -375,9 +379,7 @@ class ManagerLifecycleTest(unittest.TestCase):
             {"advance": 5},
             {
                 "relabel": {
-                    "gatewaytest-player01": {
-                        "io.tgstation-gateway.deployment": "other"
-                    }
+                    "gatewaytest-player01": {"io.tgstation-gateway.deployment": "other"}
                 },
                 "wake": {"LGplayer01": NONCE},
             },
