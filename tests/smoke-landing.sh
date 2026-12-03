@@ -132,6 +132,14 @@ curl -fsS "$base/style.css" -o /dev/null
 curl -fsS "$base/assets/banners/alert.svg" -o "$workdir/station-alert.svg"
 grep -q 'LazorGator Party 13' "$workdir/station-alert.svg"
 grep -q 'laser-glow' "$workdir/station-alert.svg"
+curl -fsS "$base/assets/favicon.svg" -o "$workdir/favicon.svg"
+grep -q '<svg' "$workdir/favicon.svg"
+curl -fsS "$base/assets/favicon.ico" -o "$workdir/favicon.ico"
+file "$workdir/favicon.ico" | grep -q 'MS Windows icon resource'
+curl -fsS "$base/assets/favicon-32.png" -o "$workdir/favicon-32.png"
+file "$workdir/favicon-32.png" | grep -q 'PNG image data, 32 x 32'
+curl -fsS "$base/assets/apple-touch-icon.png" -o "$workdir/apple-touch-icon.png"
+file "$workdir/apple-touch-icon.png" | grep -q 'PNG image data, 180 x 180'
 for asset in clown.webp alien.png operative.png wizard.png narsie.gif singularity.gif; do
     curl -fsS "$base/assets/sprites/$asset" -o "$workdir/$asset"
 done

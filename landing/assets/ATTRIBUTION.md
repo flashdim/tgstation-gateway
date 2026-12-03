@@ -15,6 +15,18 @@ The page's star field and placeholder logo are CSS/text, not reference-site
 assets. The clown sprite license does not apply to the wiki sprites below or
 the wallpapers, which have their own distinct licenses.
 
+## Landing page favicon
+
+- Artwork: the gator console logo from the repository's own `banners/alert.svg`
+  banner (project artwork, not a third-party asset), cropped onto a rounded
+  dark square with shortened laser beams
+- Source: `banners/alert.svg`
+- License: same as this repository
+- Repository copies: `favicon.svg`, plus `favicon.ico` (16, 32 and 48 px),
+  `favicon-32.png` and `apple-touch-icon.png` (180 px) rendered from it
+- Modifications: the fallbacks are rasterized from `favicon.svg` with CairoSVG
+  and Pillow.
+
 ## Landing page character sprites
 
 - **Narsie** — artwork by **PotatoMasher**; [wiki source](https://wiki.tgstation13.org/File:Narsie.gif); [provided image](https://github.com/user-attachments/assets/c84eccc9-775b-4f0a-996d-f62a18193f43)

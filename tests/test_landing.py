@@ -8,6 +8,7 @@ import threading
 import unittest
 from unittest import mock
 from urllib.request import urlopen
+import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,11 +19,9 @@ import server  # noqa: E402
 
 
 class LandingPageTest(unittest.TestCase):
-    def test_access_disclaimer_distinguishes_authenticated_and_local_deployments(
-        self,
-    ):
+    def test_access_disclaimer_is_not_displayed(self):
         html = (LANDING / "index.html").read_text()
-        self.assertIn(
+        self.assertNotIn(
             "Viewer counts do not indicate slot ownership. The authenticated "
             "gateway enforces access when enabled; otherwise, protect player "
             "routes with your own access controls.",
@@ -71,6 +70,10 @@ class LandingPageTest(unittest.TestCase):
                     "style.css",
                     "assets/layer1.webp",
                     "assets/banners/alert.svg",
+                    "assets/favicon.svg",
+                    "assets/favicon.ico",
+                    "assets/favicon-32.png",
+                    "assets/apple-touch-icon.png",
                     "assets/sprites/clown.webp",
                 ):
                     with self.subTest(path=path):
@@ -82,6 +85,13 @@ class LandingPageTest(unittest.TestCase):
                 httpd.shutdown()
                 thread.join(timeout=5)
         html = (LANDING / "index.html").read_text()
+        for tag in (
+            '<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">',
+            '<link rel="icon" href="assets/favicon-32.png" type="image/png" sizes="32x32">',
+            '<link rel="icon" href="assets/favicon.ico" sizes="any">',
+            '<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">',
+        ):
+            self.assertIn(tag, html)
         self.assertIn('src="status.js"', html)
         self.assertIn('class="server-status"', html)
 
@@ -155,6 +165,21 @@ class LandingPageTest(unittest.TestCase):
         self.assertIn('filter id="laser-glow"', banner)
         self.assertIn('stroke="#f8f2d5"', banner)
         self.assertIn('fill="#ff263e"', banner)
+
+    def test_favicon_has_banner_teeth_and_foreground_lasers(self):
+        banner = ET.parse(LANDING / "assets/banners/alert.svg").getroot()
+        favicon = ET.parse(LANDING / "assets/favicon.svg").getroot()
+        banner_teeth = [
+            element.attrib for element in banner if element.get("stroke") == "#f8f2d5"
+        ]
+        favicon_teeth = [
+            element.attrib for element in favicon if element.get("stroke") == "#f8f2d5"
+        ]
+        self.assertEqual(len(banner_teeth), 2)
+        self.assertEqual(favicon_teeth, banner_teeth)
+        self.assertEqual(favicon[-1].tag, "{http://www.w3.org/2000/svg}path")
+        self.assertEqual(favicon[-1].get("stroke"), "#ff3445")
+        self.assertEqual(favicon[-1].get("d"), "M163 130 237 118M180 130 237 142")
 
     def test_banner_starts_one_tenth_of_the_viewport_below_the_top(self):
         css = (LANDING / "style.css").read_text()
@@ -469,6 +494,13 @@ setImmediate(async () => {
                     "/srv/landing/assets/",
                 ],
                 [
+                    "landing/assets/favicon.svg",
+                    "landing/assets/favicon.ico",
+                    "landing/assets/favicon-32.png",
+                    "landing/assets/apple-touch-icon.png",
+                    "/srv/landing/assets/",
+                ],
+                [
                     "landing/assets/banners/alert.svg",
                     "/srv/landing/assets/banners/alert.svg",
                 ],
@@ -524,6 +556,10 @@ setImmediate(async () => {
             "$base/assets/sprites/$asset",
             "assets/layer1.webp",
             "assets/ATTRIBUTION.md",
+            "assets/favicon.svg",
+            "assets/favicon.ico",
+            "assets/favicon-32.png",
+            "assets/apple-touch-icon.png",
         ):
             with self.subTest(path=path):
                 self.assertIn(path, smoke)
