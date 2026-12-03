@@ -7,6 +7,7 @@ RUN pip install --no-cache-dir --only-binary=:all: --require-hashes -r /opt/land
 COPY landing/index.html landing/page.js landing/status.js landing/wizard.js landing/narsie.js landing/style.css /srv/landing/
 COPY landing/assets/sprites/ /srv/landing/assets/sprites/
 COPY landing/assets/ATTRIBUTION.md landing/assets/layer1.webp /srv/landing/assets/
+COPY landing/assets/favicon.svg landing/assets/favicon.ico landing/assets/favicon-32.png landing/assets/apple-touch-icon.png /srv/landing/assets/
 COPY landing/assets/banners/alert.svg /srv/landing/assets/banners/alert.svg
 COPY landing/assets/preview.png /srv/landing/assets/preview.png
 COPY landing/server.py landing/sessions.py /opt/landing/
