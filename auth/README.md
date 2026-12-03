@@ -204,8 +204,9 @@ Stopping containers or running `down` is not data erasure.
   or deliberately reset the auth store, accepting loss of all identities.
 - Legacy keys can still be managed privately with
   `docker compose -f compose.yaml -f compose.auth.yaml exec auth /gateway issue`,
-  or `/gateway rotate CLIENT_ID` and `/gateway revoke CLIENT_ID` in the same
-  command. Issue/rotate print a secret once: never capture that output in
+  or `/gateway rotate -- CLIENT_ID` and `/gateway revoke -- CLIENT_ID` in the same
+  command. The `--` ensures IDs beginning with `-` are not parsed as options.
+  Issue/rotate print a secret once: never capture that output in
   shared logs. Rotation/revocation invalidates that client's old sessions.
   Guest tokens instead expire after 24 hours or are invalidated by logout;
   closing a tab loses the token but is not immediate server-side revocation.

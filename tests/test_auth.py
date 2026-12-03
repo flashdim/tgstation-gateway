@@ -380,10 +380,26 @@ class AuthTest(unittest.TestCase):
         output = cli("issue").splitlines()
         client_id, key = output[0].split(": ")[1], output[1].split(": ")[1]
         self.assertIsNotNone(self.store.login(key))
-        new_key = cli("rotate", client_id).strip().split(": ")[1]
+        new_key = cli("rotate", "--", client_id).strip().split(": ")[1]
         self.assertIsNone(self.store.login(key))
         self.assertIsNotNone(self.store.login(new_key))
-        cli("revoke", client_id)
+        cli("revoke", "--", client_id)
+        self.assertIsNone(self.store.login(new_key))
+
+        client_id = "-luLqNIS18csNVrZspcYgw"
+        key = auth.token()
+        with self.store.transaction() as db:
+            db.execute(
+                "INSERT INTO clients(id, key_hash) VALUES (?, ?)",
+                (client_id, auth.verifier(key)),
+            )
+        session = self.store.login(key)
+        self.assertIsNotNone(session)
+        new_key = cli("rotate", "--", client_id).strip().split(": ")[1]
+        self.assertIsNone(self.store.authenticate(session))
+        self.assertIsNone(self.store.login(key))
+        self.assertIsNotNone(self.store.login(new_key))
+        cli("revoke", "--", client_id)
         self.assertIsNone(self.store.login(new_key))
 
 
