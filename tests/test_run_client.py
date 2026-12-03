@@ -48,6 +48,7 @@ class RunClientTest(unittest.TestCase):
         pager_ready_probe=False,
         pager_missing=False,
         webview_missing=False,
+        reset_active_clients=False,
     ):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -66,6 +67,13 @@ class RunClientTest(unittest.TestCase):
                 "pkill": (
                     'printf "pkill %s\\n" "$*" >> "$CLEANUP_LOG"\n'
                     'if [ "$CLEANUP_FAILURE" = pkill ]; then exit 2; fi\n'
+                    'if [ "$RESET_ACTIVE_CLIENTS" = 1 ]; then\n'
+                    '  test ! -e "$XDG_RUNTIME_DIR/byond-pager-ready" || exit 2\n'
+                    '  test -f "$OLD_PAGER" && test -f "$OLD_GAME" || exit 2\n'
+                    '  rm "$OLD_PAGER" "$OLD_GAME"\n'
+                    '  echo cleanup >> "$EVENT_LOG"\n'
+                    "  exit 0\n"
+                    "fi\n"
                     'if [ "$CLEANUP_FAILURE" = exiting ]; then exit 0; fi\n'
                     "exit 1"
                 ),
@@ -128,6 +136,7 @@ class RunClientTest(unittest.TestCase):
                     '  [ "${FAIL_REGISTRY:-}" != "$3" ]\n'
                     "  exit $?\n"
                     "fi\n"
+                    'test ! -e "$OLD_PAGER" && test ! -e "$OLD_GAME" || exit 90\n'
                     'printf "launch\\n" >> "$EVENT_LOG"\n'
                     'case "$1" in */dreamseeker.exe) touch "$GAME_STARTED";; esac\n'
                     'printf "%s\\n" "$DISPLAY" "$@"\n'
@@ -186,6 +195,9 @@ class RunClientTest(unittest.TestCase):
                 "PAGER_READY_PROBE": "1" if pager_ready_probe else "0",
                 "PAGER_MISSING": "1" if pager_missing else "0",
                 "WEBVIEW_MISSING": "1" if webview_missing else "0",
+                "RESET_ACTIVE_CLIENTS": "1" if reset_active_clients else "0",
+                "OLD_PAGER": str(root / "old-pager"),
+                "OLD_GAME": str(root / "old-game"),
             }
             env.pop("BYOND_SERVER", None)
             env.pop("BYOND_PASSWORD_FILE", None)
@@ -196,6 +208,10 @@ class RunClientTest(unittest.TestCase):
                 f"{'old-bus' if desktop_failure == 'stale-bus' else 'current-bus'}\n"
                 f"{':1.99' if desktop_failure == 'stale-owner' else ':1.23'}\n"
             )
+            if reset_active_clients:
+                (runtime / "byond-pager-ready").write_text("stale\n")
+                (root / "old-pager").touch()
+                (root / "old-game").touch()
             layout = (
                 prefix
                 / "drive_c/users/steamuser/Documents/BYOND/Skins/exadv1/"
@@ -461,6 +477,32 @@ class RunClientTest(unittest.TestCase):
                         str(bin_dir / "byond.exe"),
                     ],
                 )
+
+    def test_reset_cleans_both_clients_before_relaunching_pager(self):
+        result, prefix, _, events, _, cleanup = self.run_client(
+            "example.org:1337",
+            account="LGplayer01",
+            reset=True,
+            reset_active_clients=True,
+            pager_ready_probe=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(events, ["cleanup", "launch", "ready"])
+        self.assertEqual(cleanup[:2], ["wineserver -k", "wineserver --wait"])
+        pattern = r'(^|[\\/])(dreamseeker|byond|msedgewebview2)[.]exe"?([[:space:]]|$)'
+        self.assertEqual(cleanup[2], f"pkill -KILL -i -f -u {os.geteuid()} {pattern}")
+        self.assertEqual(
+            result.stdout.splitlines(),
+            [":42", str(prefix / "drive_c/Program Files (x86)/BYOND/bin/byond.exe")],
+        )
+
+    def test_reset_does_not_relaunch_when_cleanup_fails(self):
+        result, _, _, events, _, _ = self.run_client(
+            reset=True, cleanup_failure="pkill"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(events, [])
+        self.assertIn("refusing to launch BYOND", result.stderr)
 
     def test_reset_with_invalid_server_keeps_pager(self):
         result, _, _, events, _, _ = self.run_client(

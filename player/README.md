@@ -18,6 +18,11 @@ runtime, BYOND, and the project's launch and session scripts in
 - The remaining scripts and desktop files configure Plasma, X11 integration,
   health checks, and the Reset Session action.
 
+Reset Session restarts the supervised pager and cleans up the existing Wine,
+BYOND, Dream Seeker, and WebView2 processes before launching a fresh pager.
+The connector starts Dream Seeker again only when a viewer is connected and
+the configured account has a matching saved key.
+
 The image purges optional desktop applications shipped by the Selkies base
 before installing runtime dependencies. This keeps the KDE6/XWayland, Selkies,
 audio, Proton Wine, Winetricks, WebView2, BYOND, and graphics pieces needed by
