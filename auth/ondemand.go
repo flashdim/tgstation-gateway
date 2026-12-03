@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -63,7 +64,11 @@ func (g *gateway) requestWake(slot *playerSlot) (string, error) {
 	nonce := hex.EncodeToString(raw)
 	directory := filepath.Join(g.config.controlDir, "wake")
 	temporary := filepath.Join(directory, slot.name+".tmp")
-	if err := os.WriteFile(temporary, []byte(nonce), 0o600); err != nil {
+	if err := os.WriteFile(temporary, []byte(nonce), 0o644); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(temporary, 0o644); err != nil {
+		_ = os.Remove(temporary)
 		return "", err
 	}
 	if err := os.Rename(temporary, filepath.Join(directory, slot.name)); err != nil {
@@ -92,7 +97,7 @@ func (g *gateway) wakeLocked(slot *playerSlot) (map[string]string, int) {
 			slot.wakeNonce = ""
 			return map[string]string{"state": "timeout"}, http.StatusServiceUnavailable
 		default:
-			return map[string]string{"state": "starting"}, http.StatusAccepted
+			return g.wakePending(slot), http.StatusAccepted
 		}
 	}
 	if !fresh {
@@ -106,5 +111,13 @@ func (g *gateway) wakeLocked(slot *playerSlot) (map[string]string, int) {
 		return map[string]string{"state": "failed"}, http.StatusServiceUnavailable
 	}
 	slot.wakeNonce, slot.wakeStarted = nonce, time.Now()
-	return map[string]string{"state": "starting"}, http.StatusAccepted
+	return g.wakePending(slot), http.StatusAccepted
+}
+
+func (g *gateway) wakePending(slot *playerSlot) map[string]string {
+	return map[string]string{
+		"state":         "starting",
+		"wake_deadline": strconv.FormatInt(slot.wakeStarted.Add(g.config.wakeTimeout).UnixMilli(), 10),
+		"server_time":   strconv.FormatInt(time.Now().UnixMilli(), 10),
+	}
 }

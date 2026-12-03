@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -66,6 +67,10 @@ func TestParkedSlotIsResumedOnlyForAuthenticatedPlayRequests(t *testing.T) {
 	if status != http.StatusAccepted || result["state"] != "starting" {
 		t.Fatalf("first join: %d %v", status, result)
 	}
+	deadline, err := strconv.ParseInt(result["wake_deadline"], 10, 64)
+	if err != nil || time.Until(time.UnixMilli(deadline)) < 59*time.Second {
+		t.Fatalf("invalid wake deadline: %v", result)
+	}
 	nonce := wakeNonce(t, dir, "LGplayer01")
 	if _, err := os.Stat(filepath.Join(dir, "lease", "LGplayer01")); err != nil {
 		t.Fatal("join did not mark the slot in use")
@@ -79,8 +84,8 @@ func TestParkedSlotIsResumedOnlyForAuthenticatedPlayRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeState(t, dir, "LGplayer01", "starting "+nonce)
-	if status, _ = f.join(t, client, cookie, "LGplayer01", "play"); status != http.StatusAccepted {
-		t.Fatalf("join while starting: %d", status)
+	if status, pending := f.join(t, client, cookie, "LGplayer01", "play"); status != http.StatusAccepted || pending["wake_deadline"] != result["wake_deadline"] {
+		t.Fatalf("join while starting: %d %v", status, pending)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "wake", "LGplayer01")); err == nil {
 		t.Fatal("pending resume was requested twice")
@@ -131,6 +136,21 @@ func TestResumeFailuresAreReportedAndRetried(t *testing.T) {
 	}
 }
 
+func TestWakeDeadlineUsesConfiguredTimeout(t *testing.T) {
+	f, dir := onDemandFixture(t, 1)
+	f.gateway.config.wakeTimeout = 3630 * time.Second
+	_, key, _ := f.store.issue()
+	client, cookie := f.client(t, key)
+	writeState(t, dir, "LGplayer01", "paused")
+	status, result := f.join(t, client, cookie, "LGplayer01", "play")
+	deadline, err1 := strconv.ParseInt(result["wake_deadline"], 10, 64)
+	serverTime, err2 := strconv.ParseInt(result["server_time"], 10, 64)
+	if status != http.StatusAccepted || err1 != nil || err2 != nil ||
+		deadline-serverTime < 3629*1000 || deadline-serverTime > 3630*1000 {
+		t.Fatalf("unexpected wake deadline: %d %v", status, result)
+	}
+}
+
 func TestParkedOwnershipAndStaleStateAndExistingSlot(t *testing.T) {
 	f, dir := onDemandFixture(t, 2)
 	_, key, _ := f.store.issue()
@@ -142,6 +162,7 @@ func TestParkedOwnershipAndStaleStateAndExistingSlot(t *testing.T) {
 	var snapshot struct {
 		Ownership map[string]string `json:"ownership"`
 	}
+
 	if err := json.NewDecoder(response.Body).Decode(&snapshot); err != nil {
 		t.Fatal(err)
 	}
@@ -149,13 +170,20 @@ func TestParkedOwnershipAndStaleStateAndExistingSlot(t *testing.T) {
 		t.Fatalf("ownership: %v", snapshot.Ownership)
 	}
 
-	// A stale state file does not park a healthy slot.
+	// A stale state must not allow an unowned slot to be claimed.
 	old := time.Now().Add(-time.Hour)
 	if err := os.Chtimes(filepath.Join(dir, "state", "LGplayer01"), old, old); err != nil {
 		t.Fatal(err)
 	}
-	if status, _ := f.join(t, client, cookie, "LGplayer01", "play"); status != http.StatusOK {
+	if status, _ := f.join(t, client, cookie, "LGplayer01", "play"); status != http.StatusServiceUnavailable {
 		t.Fatalf("join with stale state: %d", status)
+	}
+	if f.gateway.slots["LGplayer01"].owner != "" {
+		t.Fatal("stale state assigned an owner")
+	}
+	writeState(t, dir, "LGplayer01", "running")
+	if status, _ := f.join(t, client, cookie, "LGplayer01", "play"); status != http.StatusOK {
+		t.Fatalf("join with fresh state: %d", status)
 	}
 	// Holding one slot never wakes another.
 	writeState(t, dir, "LGplayer02", "paused")
@@ -175,5 +203,53 @@ func TestParkedOwnershipAndStaleStateAndExistingSlot(t *testing.T) {
 	info, err := os.Stat(lease)
 	if err != nil || time.Since(info.ModTime()) > time.Minute {
 		t.Fatalf("lease not renewed: %v", err)
+	}
+}
+
+func TestSharedVolumeHandoffHelper(t *testing.T) {
+	if os.Getenv("GATEWAY_HANDOFF_HELPER") != "1" {
+		t.Skip("run by the shared-volume integration test")
+	}
+	if os.Geteuid() != 65534 {
+		t.Fatal("gateway helper must run as UID 65534")
+	}
+	f, _ := onDemandFixture(t, 1)
+	f.gateway.config.controlDir = "/control"
+	_, key, err := f.store.issue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, cookie := f.client(t, key)
+	slot := f.gateway.slots["LGplayer01"]
+	waitFor := func(state, nonce string) {
+		t.Helper()
+		deadline := time.Now().Add(30 * time.Second)
+		for time.Now().Before(deadline) {
+			got, gotNonce, fresh := f.gateway.slotState(slot)
+			if fresh && got == state && (nonce == "" || nonce == gotNonce) {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatalf("manager did not publish %s %s", state, nonce)
+	}
+	waitFor("paused", "")
+	if status, _ := f.join(t, client, cookie, slot.name, "play"); status != http.StatusAccepted {
+		t.Fatalf("initial join: %d", status)
+	}
+	nonce := slot.wakeNonce
+	if len(nonce) != 32 {
+		t.Fatalf("invalid gateway nonce: %q", nonce)
+	}
+	waitFor("starting", nonce)
+	if status, _ := f.join(t, client, cookie, slot.name, "play"); status != http.StatusAccepted {
+		t.Fatalf("join before readiness: %d", status)
+	}
+	if err := os.WriteFile("/exchange/observed", []byte(nonce), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("running", "")
+	if status, result := f.join(t, client, cookie, slot.name, "play"); status != http.StatusOK || result["role"] != "controller" {
+		t.Fatalf("join after readiness: %d %v", status, result)
 	}
 }

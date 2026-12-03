@@ -202,15 +202,24 @@
             });
             let response = await join();
             // 202: the manager is resuming the parked container; keep asking.
-            const giveUp = Date.now() + 10 * 60 * 1000;
-            while (response.status === 202 && Date.now() < giveUp) {
+            let giveUp = Infinity;
+            while (response.status === 202) {
+              const pending = await response.json();
+              const deadline = Number(pending.wake_deadline);
+              const serverTime = Number(pending.server_time);
+              if (!Number.isSafeInteger(deadline) || !Number.isSafeInteger(serverTime)) {
+                throw new Error("The slot is taking too long to start. Try again later.");
+              }
+              giveUp = Math.min(giveUp, Date.now() + Math.max(0, deadline - serverTime));
+              if (giveUp <= Date.now()) {
+                throw new Error("The slot is taking too long to start. Try again later.");
+              }
               starting = true;
               updateAction();
-              await new Promise(resolve => setTimeout(resolve, 2000));
+              await new Promise(resolve => setTimeout(resolve, Math.min(2000, giveUp - Date.now())));
               response = await join();
             }
             starting = false;
-            if (response.status === 202) throw new Error("The slot is taking too long to start. Try again later.");
             if (!response.ok) {
               const failure = await response.json().catch(() => ({}));
               throw new Error(failure.state === "limit"

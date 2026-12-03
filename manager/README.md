@@ -56,6 +56,8 @@ for it (an owner or grant exists, or a join is in progress), or when a resume
 request is pending. The manager publishes `pausing` and re-checks the lease
 and occupancy before pausing; the gateway touches the lease before reading the
 state, so a concurrent join and pause cannot both miss each other.
+Occupancy queries run in parallel; the final pre-pause check is limited to one
+candidate per pass so slow endpoints do not serialize every slot's checks.
 If `GATEWAY_STOP_PAUSED_SECONDS` is set, a container paused that long is
 stopped (`docker stop`) so its memory is released; its volumes are retained.
 
@@ -91,9 +93,8 @@ click starts a new attempt. Volumes are never removed.
   go idle.
 - A manager restart clears parked/paused bookkeeping and recreates players as
   usual; a gateway restart loses pending resumes, which time out and can be
-  retried. If the manager is down the published state goes stale; the gateway
-  then falls back to joining normally, and a paused slot fails and is
-  quarantined until the manager returns.
+  retried. If the manager is down the published state goes stale; new unowned
+  play joins are unavailable until fresh state is published.
 - The control volume is shared only by the manager and auth gateway and must
   not be mounted into player or landing containers. Request files are untrusted
   input to the manager.

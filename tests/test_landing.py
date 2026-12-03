@@ -1171,14 +1171,16 @@ class Element {
 const list = new Element("div"), error = new Element("p"), navigations = [];
 let joins = [];
 let replies = [];
+let clock = Date.now();
 const context = {
   URL, AbortSignal: {timeout: () => ({})},
+  Date: class extends Date { static now() { return clock; } },
   sessionStorage: {getItem: () => "t".repeat(43), removeItem() {}},
   window: {GATEWAY_AUTH_ENABLED: true, GATEWAY_SLOTS: [{account: "player1", url: "/player1/"}],
     location: {origin: "https://gateway", assign: value => navigations.push(value)}},
   document: {baseURI: "https://gateway/", getElementById: id => id === "slots" ? list : error,
     createElement: tag => new Element(tag)},
-  setTimeout: (callback, delay) => { if (delay === 2000) callback(); },
+  setTimeout: (callback, delay) => { if (delay > 0 && delay <= 2000) { clock += 400000; callback(); } },
   setInterval() {},
   fetch: async url => {
     if (url === "/_gateway/ownership") {
@@ -1197,12 +1199,16 @@ setImmediate(() => (async () => {
   assert.equal(text(0), "Slot is [PARKED]");
   assert.equal(text(1), "Resume");
   assert.equal(card.disabled, false);
-  replies = [[202, {state: "starting"}], [202, {state: "starting"}],
+  const started = clock;
+  const serverTime = clock - 86400000;
+  const pending = {state: "starting", wake_deadline: String(serverTime + 3630000), server_time: String(serverTime)};
+  replies = [[202, pending], [202, pending],
     [200, {role: "controller", stream_path: "/player1/"}]];
   await card.click();
   assert.equal(joins.length, 3);
+  assert.ok(clock > started + 600000);
   assert.equal(navigations.pop(), "https://gateway/player1/");
-  replies = [[202, {state: "starting"}], [503, {state: "limit"}]];
+  replies = [[202, pending], [503, {state: "limit"}]];
   await card.click();
   assert.equal(navigations.length, 0);
   assert.match(card.children[0].children[2].textContent, /Too many slots/);

@@ -236,6 +236,7 @@ validate_container() {
 }
 
 reconcile() {
+    only_slot="${1:-}"
     docker info >/dev/null
     existing="$(docker container ls -a --filter "label=io.tgstation-gateway.project=tgstation-gateway" \
         --filter "label=$owner_label=$deployment" \
@@ -260,6 +261,10 @@ reconcile() {
     while [ "$number" -le "$count" ]; do
         slot="$(printf '%02d' "$number")"
         name="$deployment-player$slot"
+        if [ -n "$only_slot" ] && [ "$slot" != "$only_slot" ]; then
+            number=$((number + 1))
+            continue
+        fi
         id="$(docker container ls -a --no-trunc --filter "name=^/$name\$" --format '{{.ID}}')"
         if [ -n "$id" ]; then
             validate_container
@@ -278,7 +283,7 @@ reconcile() {
                     *) continue ;;
                 esac
                 numeric="${number#0}"
-                if [ "$numeric" -gt "$count" ]; then
+                if [ -z "$only_slot" ] && [ "$numeric" -gt "$count" ]; then
                     echo "Removing extra player $name; retaining its volumes"
                     docker rm -f "$name" >/dev/null
                 fi
@@ -289,7 +294,12 @@ reconcile() {
     while [ "$number" -le "$count" ]; do
         slot="$(printf '%02d' "$number")"
         name="$deployment-player$slot"
+        if [ -n "$only_slot" ] && [ "$slot" != "$only_slot" ]; then
+            number=$((number + 1))
+            continue
+        fi
         id="$(docker container ls -a --no-trunc --filter "name=^/$name\$" --format '{{.ID}}')"
+        removed=false
         if [ -n "$id" ]; then
             validate_container
             old_settings="$(docker inspect --format '{{index .Config.Labels "io.tgstation-gateway.settings"}}' "$id")"
@@ -298,19 +308,38 @@ reconcile() {
                 echo "Recreating player $name with retained data after manager startup"
                 docker rm -f "$id" >/dev/null
                 id=""
+                removed=true
             elif [ "$old_settings" != "$settings" ]; then
                 echo "Recreating player $name with updated settings"
                 docker rm -f "$id" >/dev/null
                 id=""
+                removed=true
             else
                 running="$(docker inspect --format '{{.State.Running}}' "$id")"
                 if [ "$running" != true ] && { [ "$on_demand" != true ] || [ ! -e "$private/parked/$slot" ]; }; then
                     docker start "$id" >/dev/null
+                elif [ "$running" != true ] && [ "$on_demand" = true ] &&
+                    [ -f "$private/result/$slot" ] && [ ! -e "$control/wake/LGplayer$slot" ] &&
+                    lease_fresh "$slot"; then
+                    read -r result result_nonce <"$private/result/$slot" || true
+                    if { [ "$result" = failed ] || [ "$result" = limit ]; } &&
+                        [ "$result_nonce" = 00000000000000000000000000000000 ]; then
+                        (refresh_listing && start_wake "$slot" "$result_nonce")
+                    fi
                 fi
             fi
         fi
         if [ -z "$id" ]; then
-            clear_slot_state "$slot"
+            if [ "$on_demand" = true ] && [ "$reset_players" != true ] && [ -z "$only_slot" ] && [ "$removed" != true ]; then
+                if lease_fresh "$slot" && [ ! -e "$control/wake/LGplayer$slot" ] && [ ! -e "$private/waking/$slot" ]; then
+                    (refresh_listing && start_wake "$slot" 00000000000000000000000000000000)
+                fi
+                number=$((number + 1))
+                continue
+            fi
+            if [ ! -e "$private/waking/$slot" ]; then
+                clear_slot_state "$slot"
+            fi
             wine="$deployment-player$slot-wine"
             byond="$deployment-player$slot-byond"
             data="$deployment-player$slot-data"
@@ -504,6 +533,11 @@ start_wake() {
     nonce="$2"
     name="$deployment-player$slot"
     if [ -e "$private/waking/$slot" ]; then
+        read -r pending_nonce deadline fallback mode <"$private/waking/$slot" || return 0
+        if [ "$pending_nonce" = 00000000000000000000000000000000 ]; then
+            printf '%s %s\n' starting "$nonce" >"$private/result/$slot"
+            printf '%s %s %s %s\n' "$nonce" "$deadline" "$fallback" "$mode" >"$private/waking/$slot"
+        fi
         return 0
     fi
     state="$(slot_state "$slot")"
@@ -519,8 +553,10 @@ start_wake() {
     fi
     printf '%s %s\n' starting "$nonce" >"$private/result/$slot"
     mode=unpause
+    started="$(now)"
+    printf '%s %s %s %s\n' "$nonce" "$((started + wake_timeout))" "$((started + wake_timeout / 2))" "$mode" >"$private/waking/$slot"
     if [ "$state" = absent ]; then
-        if reconcile; then
+        if (reconcile "$slot"); then
             slot="$1"
             name="$deployment-player$slot"
             mode=start
@@ -546,9 +582,8 @@ start_wake() {
             return 0
         }
     fi
-    rm -f "$private/paused/$slot" "$private/idle/$slot"
+    rm -f "$private/paused/$slot" "$private/idle/$slot" "$private/parked/$slot"
     echo "Resuming $name ($mode)"
-    started="$(now)"
     printf '%s %s %s %s\n' "$nonce" "$((started + wake_timeout))" "$((started + wake_timeout / 2))" "$mode" >"$private/waking/$slot"
 }
 
@@ -610,7 +645,7 @@ pause_slot() {
                 return 0
             fi
             find_owned "$slot" || return 0
-            if [ "$(slot_occupancy)" != empty ]; then
+            if [ "$(cat "$private/occupancy/$slot" 2>/dev/null || echo unknown)" != empty ]; then
                 rm -f "$private/idle/$slot"
                 return 0
             fi
@@ -622,6 +657,8 @@ pause_slot() {
             if [ "$(($(now) - since))" -lt "$pause_idle" ]; then
                 return 0
             fi
+            [ "$pause_candidate" = false ] || return 0
+            pause_candidate=true
             # Publish the intent, then look again: the gateway touches its
             # lease before reading the state, so one side always sees the other.
             write_state "$slot" pausing
@@ -679,13 +716,32 @@ lifecycle_pass() {
     handle_wakes || return 1
     check_waking
     refresh_listing || return 1
+    publish_states
     if [ "$((pass_started - last_pause_pass))" -ge 5 ]; then
         last_pause_pass="$pass_started"
         number=1
         while [ "$number" -le "$count" ]; do
-            pause_slot "$(printf '%02d' "$number")"
+            slot="$(printf '%02d' "$number")"
+            rm -f "$private/occupancy/$slot"
+            if [ "$(slot_state "$slot")" = running ]; then
+                (
+                    if find_owned "$slot"; then
+                        slot_occupancy >"$private/occupancy/$slot"
+                    fi
+                ) &
+            fi
             number=$((number + 1))
         done
+        wait
+        pause_candidate=false
+        number=1
+        pause_index="$next_pause_slot"
+        while [ "$number" -le "$count" ]; do
+            pause_slot "$(printf '%02d' "$pause_index")"
+            pause_index=$((pause_index % count + 1))
+            number=$((number + 1))
+        done
+        next_pause_slot=$((next_pause_slot % count + 1))
         refresh_listing || return 1
     fi
     publish_states
@@ -699,9 +755,10 @@ fi
 generation="$(cat "$generation_file")"
 reset_players=true
 last_pause_pass=0
+next_pause_slot=1
 if [ "$on_demand" = true ]; then
     rm -rf "$private"
-    mkdir -p "$private/idle" "$private/paused" "$private/parked" "$private/result" "$private/waking" \
+    mkdir -p "$private/idle" "$private/paused" "$private/parked" "$private/result" "$private/waking" "$private/occupancy" \
         "$control/wake" "$control/state" "$control/lease"
     chmod 0777 "$control/wake" "$control/lease"
     chmod 0755 "$control/state"

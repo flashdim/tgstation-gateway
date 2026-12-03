@@ -4,7 +4,9 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+import uuid
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,7 +14,7 @@ NONCE = "a" * 32
 OTHER_NONCE = "b" * 32
 
 FAKE_DOCKER = r"""#!__PYTHON__
-import json, os, re, sys
+import json, os, re, sys, time
 state_dir = os.environ["STATE"]
 path = os.path.join(state_dir, "docker.json")
 data = json.load(open(path)) if os.path.exists(path) else {"containers": {}, "volumes": {}}
@@ -101,6 +103,9 @@ elif cmd == "exec":
         if flag(prefix + slot) else default)
     if "api/sessions" in " ".join(args):
         mode = mode_file("occupancy-", "empty")
+        if mode == "slow":
+            time.sleep(2)
+            mode = "error"
         if container["status"] != "running" or mode == "error":
             sys.exit(1)
         print({"occupied": '{"sessions":[{"id":"1"}]}', "empty": '{"sessions":[]}'}.get(mode, "nope"))
@@ -114,7 +119,7 @@ elif cmd == "exec":
 # Each sleep is one scripted tick: it records the world, applies the next step
 # and advances the fake clock; it ends the manager when the steps run out.
 FAKE_SLEEP = r"""#!__PYTHON__
-import json, os, sys
+import json, os, sys, time
 state_dir = os.environ["STATE"]
 control = os.environ["GATEWAY_CONTROL_DIR"]
 steps = json.load(open(os.path.join(state_dir, "steps.json")))
@@ -124,7 +129,12 @@ now_file = os.path.join(state_dir, "now")
 now = int(open(now_file).read())
 docker_path = os.path.join(state_dir, "docker.json")
 docker = json.load(open(docker_path))
-snapshot = {"containers": {n: c["status"] for n, c in docker["containers"].items()}, "states": {}}
+snapshot = {"containers": {n: c["status"] for n, c in docker["containers"].items()}, "states": {}, "wall": time.monotonic()}
+snapshot["waking"] = {}
+waking_path = os.path.join(os.environ["GATEWAY_MANAGER_STATE_DIR"], "waking")
+if os.path.isdir(waking_path):
+    for name in os.listdir(waking_path):
+        snapshot["waking"][name] = open(os.path.join(waking_path, name)).read().strip()
 state_path = os.path.join(control, "state")
 if os.path.isdir(state_path):
     for name in os.listdir(state_path):
@@ -155,6 +165,16 @@ for name, nonce in step.get("wake", {}).items():
 for name, labels in step.get("relabel", {}).items():
     docker["containers"][name]["labels"].update(labels)
     json.dump(docker, open(docker_path, "w"))
+for name in step.get("remove", []):
+    del docker["containers"][name]
+    json.dump(docker, open(docker_path, "w"))
+for name in step.get("exit", []):
+    docker["containers"][name]["status"] = "exited"
+    json.dump(docker, open(docker_path, "w"))
+for slot in step.get("parked", []):
+    parked = os.path.join(os.environ["GATEWAY_MANAGER_STATE_DIR"], "parked")
+    os.makedirs(parked, exist_ok=True)
+    open(os.path.join(parked, slot), "w").close()
 """
 
 FAKE_DATE = '#!/bin/sh\ncat "$STATE/now"\n'
@@ -314,6 +334,149 @@ class ManagerLifecycleTest(unittest.TestCase):
         self.assertEqual(self.state(snapshots[-1], "02"), ["limit", OTHER_NONCE])
         self.assertEqual(self.status(snapshots[-1], "02"), "paused")
 
+    def test_absent_wake_preserves_starting_and_obeys_capacity(self):
+        steps = self.idle_then_pause() + [
+            {
+                "remove": ["gatewaytest-player01", "gatewaytest-player02"],
+                "wake": {"LGplayer01": NONCE, "LGplayer02": OTHER_NONCE},
+                "health": {"01": "fail"},
+            },
+            {"advance": 5},
+            {"advance": 6},
+        ]
+        result, snapshots, _ = self.run_manager(
+            steps, GATEWAY_MAX_ACTIVE_SLOTS="1", GATEWAY_WAKE_TIMEOUT_SECONDS="10"
+        )
+        self.assertEqual(result.returncode, 23, result.stderr)
+        self.assertEqual(self.state(snapshots[-3], "01"), ["starting", NONCE])
+        self.assertEqual(self.state(snapshots[-3], "02"), ["limit", OTHER_NONCE])
+        self.assertNotIn("gatewaytest-player02", snapshots[-1]["containers"])
+        self.assertEqual(self.state(snapshots[-1], "01"), ["failed", NONCE])
+        self.assertEqual(self.status(snapshots[-1], "01"), "exited")
+
+    def test_slow_occupancy_queries_do_not_delay_other_slots_serially(self):
+        for number in range(1, 7):
+            (self.root / f"occupancy-{number:02}").write_text("slow")
+        result, snapshots, _ = self.run_manager(
+            [{"advance": 5, "wake": {"LGplayer01": NONCE}}],
+            GATEWAY_SLOT_COUNT="6",
+        )
+        self.assertEqual(result.returncode, 23, result.stderr)
+        self.assertLess(snapshots[-1]["wall"] - snapshots[-2]["wall"], 8)
+        self.assertEqual(len(snapshots[-1]["states"]), 6)
+        self.assertFalse(list((self.control / "wake").iterdir()))
+
+    def test_recreation_during_wake_keeps_original_deadline(self):
+        steps = (
+            self.idle_then_pause()
+            + [{"wake": {"LGplayer01": NONCE}, "health": {"01": "fail"}}]
+            + [
+                {
+                    "relabel": {
+                        "gatewaytest-player01": {
+                            "io.tgstation-gateway.settings": "changed"
+                        }
+                    }
+                }
+            ]
+            + [{"advance": 5}] * 12
+        )
+        result, snapshots, events = self.run_manager(
+            steps, GATEWAY_WAKE_TIMEOUT_SECONDS="300"
+        )
+        self.assertEqual(result.returncode, 23, result.stderr)
+        self.assertIn("rm -f id-gatewaytest-player01", events)
+        markers = [s["waking"]["01"].split() for s in snapshots if "01" in s["waking"]]
+        self.assertGreater(len(markers), 2)
+        self.assertEqual({marker[1] for marker in markers}, {markers[0][1]})
+        self.assertEqual(self.state(snapshots[-1], "01"), ["starting", NONCE])
+
+    def test_missing_leased_slot_recovers_through_capacity_checked_wake(self):
+        steps = [
+            {
+                "remove": ["gatewaytest-player01"],
+                "lease": ["01"],
+                "health": {"01": "fail"},
+            }
+        ] + [{"lease": ["01"], "advance": 5}] * 12
+        result, snapshots, events = self.run_manager(
+            steps, GATEWAY_SLOT_COUNT="1", GATEWAY_WAKE_TIMEOUT_SECONDS="300"
+        )
+        self.assertEqual(result.returncode, 23, result.stderr)
+        self.assertGreaterEqual(sum(event.startswith("run -d") for event in events), 2)
+        self.assertEqual(self.status(snapshots[-1], "01"), "running")
+        self.assertEqual(self.state(snapshots[-1], "01")[0], "starting")
+
+    def test_leased_recovery_adopts_a_join_nonce_and_keeps_its_deadline(self):
+        steps = (
+            [
+                {
+                    "remove": ["gatewaytest-player01"],
+                    "lease": ["01"],
+                    "health": {"01": "fail"},
+                }
+            ]
+            + [{"lease": ["01"], "advance": 5}] * 11
+            + [{"wake": {"LGplayer01": NONCE}}, {"advance": 5}]
+        )
+        result, snapshots, _ = self.run_manager(
+            steps, GATEWAY_SLOT_COUNT="1", GATEWAY_WAKE_TIMEOUT_SECONDS="300"
+        )
+        self.assertEqual(result.returncode, 23, result.stderr)
+        markers = [s["waking"]["01"].split() for s in snapshots if "01" in s["waking"]]
+        self.assertEqual(markers[0][0], "0" * 32)
+        self.assertEqual(markers[-1][0], NONCE)
+        self.assertEqual(markers[0][1], markers[-1][1])
+        self.assertEqual(self.state(snapshots[-1], "01"), ["starting", NONCE])
+
+    def test_missing_leased_slot_does_not_exceed_capacity(self):
+        steps = [{"remove": ["gatewaytest-player01"], "lease": ["01"]}] + [
+            {"lease": ["01"], "advance": 5}
+        ] * 11
+        result, snapshots, _ = self.run_manager(steps, GATEWAY_MAX_ACTIVE_SLOTS="1")
+        self.assertEqual(result.returncode, 23, result.stderr)
+        self.assertNotIn("gatewaytest-player01", snapshots[-1]["containers"])
+        self.assertEqual(self.state(snapshots[-1], "01")[0], "limit")
+
+    def test_failed_leased_recovery_retries_after_readiness_returns(self):
+        steps = (
+            [
+                {
+                    "remove": ["gatewaytest-player01"],
+                    "lease": ["01"],
+                    "health": {"01": "fail"},
+                }
+            ]
+            + [{"lease": ["01"], "advance": 5}] * 20
+            + [{"lease": ["01"], "health": {"01": "ok"}, "advance": 5}]
+            + [{"lease": ["01"], "advance": 5}] * 12
+        )
+        result, snapshots, events = self.run_manager(
+            steps, GATEWAY_SLOT_COUNT="1", GATEWAY_WAKE_TIMEOUT_SECONDS="10"
+        )
+        self.assertEqual(result.returncode, 23, result.stderr)
+        self.assertIn("start id-gatewaytest-player01", events)
+        self.assertEqual(self.state(snapshots[-1], "01"), ["running"])
+
+    def test_absent_wake_clears_parked_marker_after_recreation(self):
+        steps = (
+            self.idle_then_pause()
+            + [
+                {
+                    "remove": ["gatewaytest-player01"],
+                    "parked": ["01"],
+                    "wake": {"LGplayer01": NONCE},
+                },
+                {"advance": 5},
+                {"exit": ["gatewaytest-player01"]},
+            ]
+            + [{"advance": 5}] * 11
+        )
+        result, snapshots, events = self.run_manager(steps, GATEWAY_SLOT_COUNT="1")
+        self.assertEqual(result.returncode, 23, result.stderr)
+        self.assertIn("start id-gatewaytest-player01", events)
+        self.assertEqual(self.status(snapshots[-1], "01"), "running")
+
     def test_unhealthy_resume_fails_stays_parked_and_can_be_retried(self):
         steps = (
             self.idle_then_pause()
@@ -427,6 +590,215 @@ class ManagerLifecycleTest(unittest.TestCase):
         self.assertEqual(result.returncode, 23, result.stderr)
         self.assertFalse(any(event.startswith(("pause ", "exec ")) for event in events))
         self.assertFalse(self.control.exists())
+
+    def test_disabled_pausing_ignores_old_parked_markers(self):
+        result, snapshots, events = self.run_manager(
+            [{"exit": ["gatewaytest-player01"], "parked": ["01"]}]
+            + [{"advance": 5}] * 11,
+            GATEWAY_SLOT_COUNT="1",
+            GATEWAY_PAUSE_IDLE_SECONDS="0",
+        )
+        self.assertEqual(result.returncode, 23, result.stderr)
+        self.assertIn("start id-gatewaytest-player01", events)
+        self.assertEqual(self.status(snapshots[-1], "01"), "running")
+
+    @unittest.skipUnless(
+        os.environ.get("GATEWAY_TEST_MANAGER_IMAGE"),
+        "set GATEWAY_TEST_MANAGER_IMAGE to the built manager image",
+    )
+    def test_gateway_manager_shared_volume_handoff(self):
+        image = os.environ["GATEWAY_TEST_MANAGER_IMAGE"]
+        self.root.chmod(0o755)
+        fixture = self.root / "fixture"
+        fixture.mkdir(mode=0o777)
+        fixture.chmod(0o777)
+        control = self.root / "shared-control"
+        control.mkdir(mode=0o777)
+        control.chmod(0o777)
+        lock = self.root / "shared-lock"
+        lock.mkdir(mode=0o777)
+        lock.chmod(0o777)
+        exchange = self.root / "exchange"
+        exchange.mkdir(mode=0o777)
+        exchange.chmod(0o777)
+        docker = fixture / "docker"
+        docker.write_text(FAKE_DOCKER.replace("__PYTHON__", "/usr/bin/python3"))
+        docker.chmod(0o755)
+        health = fixture / "health-01"
+        health.write_text("fail")
+        health.chmod(0o666)
+        binary = self.root / "auth.test"
+        subprocess.run(
+            ["go", "test", "-c", "-o", str(binary), "./auth"],
+            cwd=ROOT,
+            env={**os.environ, "CGO_ENABLED": "0"},
+            check=True,
+        )
+        binary.chmod(0o755)
+        name = "gateway-handoff-" + uuid.uuid4().hex[:12]
+        self.addCleanup(
+            lambda: subprocess.run(
+                ["docker", "rm", "-f", name], capture_output=True, check=False
+            )
+        )
+        command = [
+            "docker",
+            "run",
+            "-d",
+            "--name",
+            name,
+            "--network",
+            "none",
+            "--read-only",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "-v",
+            f"{fixture}:/fixture",
+            "-v",
+            f"{control}:/control",
+            "-v",
+            f"{lock}:/run/gateway-lock",
+        ]
+        env = {
+            **self.env,
+            "PATH": "/fixture:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "STATE": "/fixture",
+            "GATEWAY_SLOT_COUNT": "1",
+            "GATEWAY_CONTROL_DIR": "/control",
+            "GATEWAY_MANAGER_STATE_DIR": "/run/gateway-lock/on-demand",
+        }
+        for key in (
+            "PATH",
+            "STATE",
+            "GATEWAY_DEPLOYMENT_ID",
+            "GATEWAY_PLAY_HOST",
+            "BYOND_SERVER",
+            "GATEWAY_IMAGE_POLICY",
+            "GATEWAY_PLAYER_IMAGE",
+            "GATEWAY_CLIENT_AUTH",
+            "GATEWAY_SELKIES_MASTER_SECRET",
+            "GATEWAY_SLOT_COUNT",
+            "GATEWAY_PAUSE_IDLE_SECONDS",
+            "GATEWAY_CONTROL_DIR",
+            "GATEWAY_MANAGER_STATE_DIR",
+        ):
+            command += ["-e", f"{key}={env[key]}"]
+        subprocess.run(command + [image], check=True, capture_output=True, text=True)
+
+        def cleanup_volumes():
+            subprocess.run(
+                ["docker", "stop", "-t", "1", name], capture_output=True, check=False
+            )
+            subprocess.run(
+                [
+                    "docker",
+                    "run",
+                    "--rm",
+                    "--network",
+                    "none",
+                    "--cap-drop",
+                    "ALL",
+                    "-v",
+                    f"{fixture}:/fixture",
+                    "-v",
+                    f"{control}:/control",
+                    "-v",
+                    f"{lock}:/lock",
+                    "--entrypoint",
+                    "sh",
+                    image,
+                    "-c",
+                    "rm -rf /fixture/* /control/* /lock/*",
+                ],
+                capture_output=True,
+                check=False,
+            )
+
+        self.addCleanup(cleanup_volumes)
+
+        def wait_for(predicate):
+            deadline = time.monotonic() + 45
+            while time.monotonic() < deadline:
+                if predicate():
+                    return
+                time.sleep(0.1)
+            logs = subprocess.run(
+                ["docker", "logs", name], capture_output=True, text=True
+            )
+            self.fail(f"handoff timed out: {logs.stdout}\n{logs.stderr}")
+
+        state = control / "state" / "LGplayer01"
+        wait_for(lambda: state.exists() and state.read_text().startswith("running"))
+        caps = subprocess.check_output(
+            [
+                "docker",
+                "exec",
+                name,
+                "sh",
+                "-c",
+                "id -u; grep CapEff /proc/self/status",
+            ],
+            text=True,
+        )
+        self.assertIn("0\nCapEff:\t0000000000000000", caps)
+        subprocess.run(
+            [
+                "docker",
+                "exec",
+                name,
+                "/fixture/docker",
+                "pause",
+                "gatewaytest-player01",
+            ],
+            check=True,
+        )
+        wait_for(lambda: state.read_text().startswith("paused"))
+        helper = subprocess.Popen(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--network",
+                "none",
+                "--read-only",
+                "--cap-drop",
+                "ALL",
+                "--security-opt",
+                "no-new-privileges",
+                "--user",
+                "65534:65534",
+                "--tmpfs",
+                "/tmp:rw,mode=1777",
+                "-v",
+                f"{control}:/control",
+                "-v",
+                f"{exchange}:/exchange",
+                "-v",
+                f"{binary}:/auth.test:ro",
+                "-e",
+                "GATEWAY_HANDOFF_HELPER=1",
+                "--entrypoint",
+                "/auth.test",
+                image,
+                "-test.run=^TestSharedVolumeHandoffHelper$",
+                "-test.v",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        self.addCleanup(lambda: helper.poll() is None and helper.kill())
+        wait_for(lambda: (exchange / "observed").exists() or helper.poll() is not None)
+        self.assertTrue(
+            (exchange / "observed").exists(),
+            helper.communicate()[0] if helper.poll() is not None else "",
+        )
+        self.assertEqual(len((exchange / "observed").read_text()), 32)
+        health.write_text("ok")
+        output, _ = helper.communicate(timeout=45)
+        self.assertEqual(helper.returncode, 0, output)
 
 
 if __name__ == "__main__":

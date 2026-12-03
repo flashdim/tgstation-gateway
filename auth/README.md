@@ -65,7 +65,9 @@ With `GATEWAY_PAUSE_IDLE_SECONDS` greater than zero the gateway cooperates with
 the manager's pausing (see [`../manager/README.md`](../manager/README.md#pausing-and-on-demand-resume)).
 A `play` join for an unowned slot, from a live session that holds no other
 slot, writes a resume request to the `slot_control` volume and returns `202`
-`{"state":"starting"}` until the manager reports the slot running; failures
+with `state: "starting"`, a `wake_deadline` and a `server_time` (both Unix
+timestamps in milliseconds)
+until the manager reports the slot running; failures
 return `503` with state `failed`, `limit` or `timeout`. `watch` joins and
 requests for owned slots never resume a container. `GET /_gateway/ownership`
 reports `parked` for unowned slots the manager has paused or stopped. The
