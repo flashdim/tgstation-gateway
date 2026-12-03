@@ -304,7 +304,7 @@ reconcile() {
                 id=""
             else
                 running="$(docker inspect --format '{{.State.Running}}' "$id")"
-                if [ "$running" != true ] && [ ! -e "$private/parked/$slot" ]; then
+                if [ "$running" != true ] && { [ "$on_demand" != true ] || [ ! -e "$private/parked/$slot" ]; }; then
                     docker start "$id" >/dev/null
                 fi
             fi

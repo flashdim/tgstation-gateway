@@ -95,7 +95,10 @@ func (g *gateway) wakeLocked(slot *playerSlot) (map[string]string, int) {
 			return map[string]string{"state": "starting"}, http.StatusAccepted
 		}
 	}
-	if !slot.quarantined && (!fresh || state == "running") {
+	if !fresh {
+		return map[string]string{"state": "failed"}, http.StatusServiceUnavailable
+	}
+	if !slot.quarantined && state == "running" {
 		return nil, 0
 	}
 	nonce, err := g.requestWake(slot)
