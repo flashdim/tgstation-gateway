@@ -77,6 +77,7 @@ func TestLegacyAuthStoreCheckFailsClosed(t *testing.T) {
 	if err := os.Symlink(filepath.Join(dir, "missing"), filepath.Join(dir, "auth.db")); err != nil {
 		t.Fatal(err)
 	}
+
 	if err := store.checkLegacy(); err == nil {
 		t.Fatal("dangling legacy symlink was ignored")
 	}
@@ -87,5 +88,38 @@ func TestLegacyAuthStoreCheckFailsClosed(t *testing.T) {
 	store.path = filepath.Join(notDir, "gateway.json")
 	if err := store.checkLegacy(); err == nil {
 		t.Fatal("legacy check failure was ignored")
+	}
+}
+
+func TestLegacyCLIAcceptsLeadingHyphenClientID(t *testing.T) {
+	store := &stateStore{path: filepath.Join(t.TempDir(), "gateway.json")}
+	clientID := "-luLqNIS18csNVrZspcYgw"
+	key := strings.Repeat("a", 43)
+	if err := store.locked(true, func(state *persistentState) error {
+		state.Clients[clientID] = clientRecord{KeyHash: tokenHash(key)}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := store.login(key)
+	if err != nil || session == "" {
+		t.Fatalf("login failed: %v", err)
+	}
+	if err := run([]string{"rotate", "--db", store.path, "--", clientID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := store.authenticate(session); err != nil || ok {
+		t.Fatalf("session survived rotation: ok=%v err=%v", ok, err)
+	}
+	if err := run([]string{"revoke", "--db", store.path, "--", clientID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.locked(false, func(state *persistentState) error {
+		if !state.Clients[clientID].Revoked {
+			t.Error("client was not revoked")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
