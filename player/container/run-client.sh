@@ -37,8 +37,8 @@ if ! timeout --kill-after=1s 5s wineserver --wait; then
 fi
 
 client_pattern='(^"?|[\\/])(dreamseeker|byond|msedgewebview2)[.]exe"?([[:space:]]|$)'
-client_name_pattern='(dreamseeker|byond|msedgewebview2)[.]exe'
-# Wine can rewrite argv independently of the Linux process name.
+client_name_pattern='(dreamseeker|byond)[.]exe|msedgewebview2[.]'
+# Wine can rewrite argv independently of the 15-character Linux process name.
 for match in name command; do
     if [ "$match" = name ]; then
         match_args=(-x "$client_name_pattern")

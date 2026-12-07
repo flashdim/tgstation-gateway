@@ -26,7 +26,7 @@ BYOND_REGISTRY = [
     "/f",
 ]
 CLIENT_PATTERN = r'(^"?|[\\/])(dreamseeker|byond|msedgewebview2)[.]exe"?([[:space:]]|$)'
-CLIENT_NAME_PATTERN = r"(dreamseeker|byond|msedgewebview2)[.]exe"
+CLIENT_NAME_PATTERN = r"(dreamseeker|byond)[.]exe|msedgewebview2[.]"
 
 
 class RunClientTest(unittest.TestCase):
@@ -674,7 +674,12 @@ class RunClientTest(unittest.TestCase):
         processes = []
         reapers = []
         try:
-            for name in ("byond.exe", "BYOND.exe", "dreamseeker.exe"):
+            for name in (
+                "byond.exe",
+                "BYOND.exe",
+                "dreamseeker.exe",
+                "msedgewebview2.exe",
+            ):
                 process = subprocess.Popen(
                     [
                         sys.executable,
