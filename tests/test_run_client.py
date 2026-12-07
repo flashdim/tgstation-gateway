@@ -51,7 +51,7 @@ class RunClientTest(unittest.TestCase):
         pager_missing=False,
         webview_missing=False,
         reset_active_clients=False,
-        real_cleanup=False,
+        cleanup_pids=(),
     ):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -68,7 +68,14 @@ class RunClientTest(unittest.TestCase):
                     'test "$CLEANUP_FAILURE" != "$1"'
                 ),
                 "pkill": (
-                    'if [ "$REAL_CLEANUP" = 1 ]; then exec /usr/bin/pkill "$@"; fi\n'
+                    'if [ "$REAL_CLEANUP" = 1 ]; then\n'
+                    "  result=1\n"
+                    '  for pidfile in "$XDG_RUNTIME_DIR"/cleanup-*.pid; do\n'
+                    '    /usr/bin/pkill -F "$pidfile" "$@" && result=0 || '
+                    '{ status=$?; [ "$status" -eq 1 ] || exit "$status"; }\n'
+                    "  done\n"
+                    '  exit "$result"\n'
+                    "fi\n"
                     'printf "pkill %s\\n" "$*" >> "$CLEANUP_LOG"\n'
                     'if [ "$CLEANUP_FAILURE" = pkill ]; then exit 2; fi\n'
                     'if [ "$CLEANUP_FAILURE" = command-pkill ] && [ "$5" = -f ]; '
@@ -85,8 +92,14 @@ class RunClientTest(unittest.TestCase):
                 ),
                 "pgrep": (
                     'printf "pgrep %s\\n" "$*" >> "$CLEANUP_LOG"\n'
-                    'if [ "$REAL_CLEANUP" = 1 ] && [ "$2" = -u ]; then '
-                    'exec /usr/bin/pgrep "$@"; fi\n'
+                    'if [ "$REAL_CLEANUP" = 1 ] && [ "$2" = -u ]; then\n'
+                    "  result=1\n"
+                    '  for pidfile in "$XDG_RUNTIME_DIR"/cleanup-*.pid; do\n'
+                    '    /usr/bin/pgrep -F "$pidfile" "$@" && result=0 || '
+                    '{ status=$?; [ "$status" -eq 1 ] || exit "$status"; }\n'
+                    "  done\n"
+                    '  exit "$result"\n'
+                    "fi\n"
                     'if [ "$1" = -i ] && [ "$2" = -x ]; then '
                     'if [ "$5" = byond.exe ]; then test "$PAGER_MISSING" != 1; exit $?; fi; '
                     'test -f "$GAME_STARTED"; exit $?; fi\n'
@@ -171,6 +184,9 @@ class RunClientTest(unittest.TestCase):
 
             runtime = root / "runtime"
             runtime.mkdir()
+            for pid in cleanup_pids:
+                pidfile = runtime / f"cleanup-{pid}.pid"
+                pidfile.write_text(str(pid))
             prefix = root / "wine prefix"
             authority = runtime / "kwin authority"
             (runtime / "container-env").write_text(
@@ -210,7 +226,7 @@ class RunClientTest(unittest.TestCase):
                 "PAGER_MISSING": "1" if pager_missing else "0",
                 "WEBVIEW_MISSING": "1" if webview_missing else "0",
                 "RESET_ACTIVE_CLIENTS": "1" if reset_active_clients else "0",
-                "REAL_CLEANUP": "1" if real_cleanup else "0",
+                "REAL_CLEANUP": "1" if cleanup_pids else "0",
                 "OLD_PAGER": str(root / "old-pager"),
                 "OLD_GAME": str(root / "old-game"),
             }
@@ -711,9 +727,25 @@ class RunClientTest(unittest.TestCase):
                 reaper = threading.Thread(target=process.wait)
                 reaper.start()
                 reapers.append(reaper)
-            unrelated = subprocess.Popen(["sleep", "30"])
+            unrelated = subprocess.Popen(
+                [
+                    "bash",
+                    "-c",
+                    'exec -a /outside/byond.exe "$1" -c "$2"',
+                    "bash",
+                    sys.executable,
+                    "import ctypes, time; "
+                    "ctypes.CDLL(None).prctl(15, b'byond.exe', 0, 0, 0); "
+                    "print('ready', flush=True); time.sleep(30)",
+                ],
+                stdout=subprocess.PIPE,
+                text=True,
+            )
             processes.append(unrelated)
-            result, _, _, events, _, _ = self.run_client(reset=True, real_cleanup=True)
+            self.assertEqual(unrelated.stdout.readline().strip(), "ready")
+            result, _, _, events, _, _ = self.run_client(
+                reset=True, cleanup_pids=[process.pid for process in processes[:-1]]
+            )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(events, ["launch"])
             for process in processes[:-1]:
