@@ -25,6 +25,8 @@ BYOND_REGISTRY = [
     "C:\\users\\steamuser\\Documents\\BYOND\\",
     "/f",
 ]
+CLIENT_PATTERN = r'(^"?|[\\/])(dreamseeker|byond|msedgewebview2)[.]exe"?([[:space:]]|$)'
+CLIENT_NAME_PATTERN = r"(dreamseeker|byond)[.]exe|msedgewebview2[.]"
 
 
 class RunClientTest(unittest.TestCase):
@@ -49,6 +51,7 @@ class RunClientTest(unittest.TestCase):
         pager_missing=False,
         webview_missing=False,
         reset_active_clients=False,
+        cleanup_pids=(),
     ):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -65,9 +68,19 @@ class RunClientTest(unittest.TestCase):
                     'test "$CLEANUP_FAILURE" != "$1"'
                 ),
                 "pkill": (
+                    'if [ "$REAL_CLEANUP" = 1 ]; then\n'
+                    "  result=1\n"
+                    '  for pidfile in "$XDG_RUNTIME_DIR"/cleanup-*.pid; do\n'
+                    '    /usr/bin/pkill -F "$pidfile" "$@" && result=0 || '
+                    '{ status=$?; [ "$status" -eq 1 ] || exit "$status"; }\n'
+                    "  done\n"
+                    '  exit "$result"\n'
+                    "fi\n"
                     'printf "pkill %s\\n" "$*" >> "$CLEANUP_LOG"\n'
                     'if [ "$CLEANUP_FAILURE" = pkill ]; then exit 2; fi\n'
-                    'if [ "$RESET_ACTIVE_CLIENTS" = 1 ]; then\n'
+                    'if [ "$CLEANUP_FAILURE" = command-pkill ] && [ "$5" = -f ]; '
+                    "then exit 2; fi\n"
+                    'if [ "$RESET_ACTIVE_CLIENTS" = 1 ] && [ "$5" = -x ]; then\n'
                     '  test ! -e "$XDG_RUNTIME_DIR/byond-pager-ready" || exit 2\n'
                     '  test -f "$OLD_PAGER" && test -f "$OLD_GAME" || exit 2\n'
                     '  rm "$OLD_PAGER" "$OLD_GAME"\n'
@@ -79,18 +92,32 @@ class RunClientTest(unittest.TestCase):
                 ),
                 "pgrep": (
                     'printf "pgrep %s\\n" "$*" >> "$CLEANUP_LOG"\n'
+                    'if [ "$REAL_CLEANUP" = 1 ] && [ "$2" = -u ]; then\n'
+                    "  result=1\n"
+                    '  for pidfile in "$XDG_RUNTIME_DIR"/cleanup-*.pid; do\n'
+                    '    /usr/bin/pgrep -F "$pidfile" "$@" && result=0 || '
+                    '{ status=$?; [ "$status" -eq 1 ] || exit "$status"; }\n'
+                    "  done\n"
+                    '  exit "$result"\n'
+                    "fi\n"
                     'if [ "$1" = -i ] && [ "$2" = -x ]; then '
                     'if [ "$5" = byond.exe ]; then test "$PAGER_MISSING" != 1; exit $?; fi; '
                     'test -f "$GAME_STARTED"; exit $?; fi\n'
                     'if [ "$3" = -f ] && [ "$4" = -- ]; then '
                     'test "$WEBVIEW_MISSING" != 1; exit $?; fi\n'
+                    'if [ "$4" = -f ]; then\n'
+                    '  case "$CLEANUP_FAILURE" in command-pgrep) exit 2;; '
+                    "command-survives) exit 0;; esac\n"
+                    "fi\n"
                     'case "$CLEANUP_FAILURE" in pgrep) exit 2;; '
                     "survives) exit 0;; exiting) "
                     'if [ ! -f "$PGREP_SEEN" ]; then touch "$PGREP_SEEN"; '
                     "exit 0; fi;; esac\n"
                     "exit 1"
                 ),
-                "sleep": "exit 0",
+                "sleep": (
+                    'if [ "$REAL_CLEANUP" = 1 ]; then exec /bin/sleep 0.02; fi\nexit 0'
+                ),
                 "s6-svc": 'exec bash "$RUN_CLIENT_SCRIPT"',
                 "xdpyinfo": (
                     'test "$1" = "-display" && test "$2" = "$EXPECTED_DISPLAY" && '
@@ -157,6 +184,9 @@ class RunClientTest(unittest.TestCase):
 
             runtime = root / "runtime"
             runtime.mkdir()
+            for pid in cleanup_pids:
+                pidfile = runtime / f"cleanup-{pid}.pid"
+                pidfile.write_text(str(pid))
             prefix = root / "wine prefix"
             authority = runtime / "kwin authority"
             (runtime / "container-env").write_text(
@@ -196,6 +226,7 @@ class RunClientTest(unittest.TestCase):
                 "PAGER_MISSING": "1" if pager_missing else "0",
                 "WEBVIEW_MISSING": "1" if webview_missing else "0",
                 "RESET_ACTIVE_CLIENTS": "1" if reset_active_clients else "0",
+                "REAL_CLEANUP": "1" if cleanup_pids else "0",
                 "OLD_PAGER": str(root / "old-pager"),
                 "OLD_GAME": str(root / "old-game"),
             }
@@ -489,8 +520,10 @@ class RunClientTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(events, ["cleanup", "launch", "ready"])
         self.assertEqual(cleanup[:2], ["wineserver -k", "wineserver --wait"])
-        pattern = r'(^|[\\/])(dreamseeker|byond|msedgewebview2)[.]exe"?([[:space:]]|$)'
-        self.assertEqual(cleanup[2], f"pkill -KILL -i -f -u {os.geteuid()} {pattern}")
+        self.assertEqual(
+            cleanup[2], f"pkill -KILL -i -u {os.geteuid()} -x {CLIENT_NAME_PATTERN}"
+        )
+        self.assertIn(f"pkill -KILL -i -u {os.geteuid()} -f {CLIENT_PATTERN}", cleanup)
         self.assertEqual(
             result.stdout.splitlines(),
             [":42", str(prefix / "drive_c/Program Files (x86)/BYOND/bin/byond.exe")],
@@ -575,15 +608,32 @@ class RunClientTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(events, ["launch"])
                 self.assertEqual(cleanup[:2], ["wineserver -k", "wineserver --wait"])
-                self.assertEqual(len(cleanup), 6)
-                pattern = r'(^|[\\/])(dreamseeker|byond|msedgewebview2)[.]exe"?([[:space:]]|$)'
+                self.assertEqual(len(cleanup), 8)
                 self.assertEqual(
-                    cleanup[2], f"pkill -KILL -i -f -u {os.geteuid()} {pattern}"
+                    cleanup[2],
+                    f"pkill -KILL -i -u {os.geteuid()} -x {CLIENT_NAME_PATTERN}",
                 )
-                self.assertEqual(cleanup[3], f"pgrep -i -f -u {os.geteuid()} {pattern}")
+                self.assertEqual(
+                    cleanup[3], f"pgrep -i -u {os.geteuid()} -x {CLIENT_NAME_PATTERN}"
+                )
+                self.assertEqual(
+                    cleanup[4], f"pkill -KILL -i -u {os.geteuid()} -f {CLIENT_PATTERN}"
+                )
+                self.assertEqual(
+                    cleanup[5], f"pgrep -i -u {os.geteuid()} -f {CLIENT_PATTERN}"
+                )
 
     def test_refuses_to_launch_when_cleanup_fails(self):
-        for failure in ("-k", "--wait", "pkill", "pgrep", "survives"):
+        for failure in (
+            "-k",
+            "--wait",
+            "pkill",
+            "pgrep",
+            "survives",
+            "command-pkill",
+            "command-pgrep",
+            "command-survives",
+        ):
             with self.subTest(failure=failure):
                 result, _, _, events, _, _ = self.run_client(cleanup_failure=failure)
                 self.assertNotEqual(result.returncode, 0)
@@ -595,7 +645,7 @@ class RunClientTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(events, ["launch"])
         self.assertEqual(
-            len([line for line in cleanup if line.startswith("pgrep -i -f")]), 2
+            len([line for line in cleanup if line.startswith("pgrep -i -u")]), 3
         )
 
     def test_launches_when_no_wine_server_exists(self):
@@ -605,11 +655,13 @@ class RunClientTest(unittest.TestCase):
         self.assertEqual(events, ["launch"])
 
     def test_process_match_handles_windows_paths_and_long_names(self):
-        pattern = r'(^|[\\/])(dreamseeker|byond|msedgewebview2)[.]exe"?([[:space:]]|$)'
+        pattern = CLIENT_PATTERN
         for executable in (
             r"C:\Program Files (x86)\Microsoft\EdgeWebView\msedgewebview2.exe",
             "/path with spaces/dreamseeker.exe",
             "/path/byond.exe",
+            '"BYOND.exe"',
+            '"C:\\Program Files (x86)\\BYOND\\bin\\dreamseeker.exe"',
         ):
             with self.subTest(executable=executable):
                 process = subprocess.Popen(
@@ -633,6 +685,81 @@ class RunClientTest(unittest.TestCase):
                 finally:
                     process.terminate()
                     process.wait(timeout=5)
+
+    def test_reset_kills_all_clients_with_rewritten_arguments(self):
+        processes = []
+        reapers = []
+        try:
+            for name in (
+                "byond.exe",
+                "BYOND.exe",
+                "dreamseeker.exe",
+                "msedgewebview2.exe",
+            ):
+                process = subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-c",
+                        "import ctypes, sys, time; "
+                        "ctypes.CDLL(None).prctl(15, sys.argv[1].encode(), 0, 0, 0); "
+                        "print('ready', flush=True); time.sleep(30)",
+                        name,
+                    ],
+                    stdout=subprocess.PIPE,
+                    text=True,
+                )
+                processes.append(process)
+                self.assertEqual(process.stdout.readline().strip(), "ready")
+                old_lookup = subprocess.run(
+                    [
+                        "pgrep",
+                        "-i",
+                        "-f",
+                        "-u",
+                        str(os.geteuid()),
+                        r'(^|[\\/])(dreamseeker|byond|msedgewebview2)[.]exe"?([[:space:]]|$)',
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                self.assertNotIn(str(process.pid), old_lookup.stdout.splitlines())
+                reaper = threading.Thread(target=process.wait)
+                reaper.start()
+                reapers.append(reaper)
+            unrelated = subprocess.Popen(
+                [
+                    "bash",
+                    "-c",
+                    'exec -a /outside/byond.exe "$1" -c "$2"',
+                    "bash",
+                    sys.executable,
+                    "import ctypes, time; "
+                    "ctypes.CDLL(None).prctl(15, b'byond.exe', 0, 0, 0); "
+                    "print('ready', flush=True); time.sleep(30)",
+                ],
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+            processes.append(unrelated)
+            self.assertEqual(unrelated.stdout.readline().strip(), "ready")
+            result, _, _, events, _, _ = self.run_client(
+                reset=True, cleanup_pids=[process.pid for process in processes[:-1]]
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(events, ["launch"])
+            for process in processes[:-1]:
+                self.assertEqual(process.wait(timeout=5), -9)
+            self.assertIsNone(unrelated.poll())
+        finally:
+            for process in processes:
+                if process.poll() is None:
+                    process.kill()
+                process.wait(timeout=5)
+                if process.stdout:
+                    process.stdout.close()
+            for reaper in reapers:
+                reaper.join(timeout=5)
 
 
 class GameStartTest(unittest.TestCase):

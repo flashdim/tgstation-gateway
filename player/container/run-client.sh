@@ -36,34 +36,43 @@ if ! timeout --kill-after=1s 5s wineserver --wait; then
     exit 1
 fi
 
-client_pattern='(^|[\\/])(dreamseeker|byond|msedgewebview2)[.]exe"?([[:space:]]|$)'
-if pkill -KILL -i -f -u "$EUID" "$client_pattern"; then
-    :
-else
-    status=$?
-    if [ "$status" -ne 1 ]; then
-        echo "Failed to stop BYOND or WebView2 processes; refusing to launch BYOND" >&2
-        exit 1
+client_pattern='(^"?|[\\/])(dreamseeker|byond|msedgewebview2)[.]exe"?([[:space:]]|$)'
+client_name_pattern='(dreamseeker|byond)[.]exe|msedgewebview2[.]'
+# Wine can rewrite argv independently of the 15-character Linux process name.
+for match in name command; do
+    if [ "$match" = name ]; then
+        match_args=(-x "$client_name_pattern")
+    else
+        match_args=(-f "$client_pattern")
     fi
-fi
-clients_stopped=false
-for attempt in {1..5}; do
-    if pgrep -i -f -u "$EUID" "$client_pattern" >/dev/null; then
-        sleep 1
+    if pkill -KILL -i -u "$EUID" "${match_args[@]}"; then
+        :
     else
         status=$?
         if [ "$status" -ne 1 ]; then
-            echo "Failed to check BYOND and WebView2 processes; refusing to launch BYOND" >&2
+            echo "Failed to stop BYOND or WebView2 processes; refusing to launch BYOND" >&2
             exit 1
         fi
-        clients_stopped=true
-        break
+    fi
+    clients_stopped=false
+    for attempt in {1..5}; do
+        if pgrep -i -u "$EUID" "${match_args[@]}" >/dev/null; then
+            sleep 1
+        else
+            status=$?
+            if [ "$status" -ne 1 ]; then
+                echo "Failed to check BYOND and WebView2 processes; refusing to launch BYOND" >&2
+                exit 1
+            fi
+            clients_stopped=true
+            break
+        fi
+    done
+    if [ "$clients_stopped" != true ]; then
+        echo "BYOND or WebView2 processes did not stop; refusing to launch BYOND" >&2
+        exit 1
     fi
 done
-if [ "$clients_stopped" != true ]; then
-    echo "BYOND or WebView2 processes did not stop; refusing to launch BYOND" >&2
-    exit 1
-fi
 
 display_ready() {
     if [ "${SELKIES_WAYLAND:-false}" = true ]; then
